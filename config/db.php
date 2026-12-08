@@ -294,6 +294,17 @@ function ensure_schema_upgrades(PDO $pdo): void {
         }
     } catch (Exception $ex) {}
 
+    // 8. Seed separate Finance Data Reset confirmation password hash if not yet set
+    try {
+        $resetPassExists = (int)$pdo->query("SELECT COUNT(*) FROM system_settings WHERE setting_key = 'finance_reset_password_hash'")->fetchColumn();
+        if ($resetPassExists === 0) {
+            $defaultResetPass = defined('DEFAULT_FINANCE_RESET_PASSWORD') ? DEFAULT_FINANCE_RESET_PASSWORD : 'AarconReset2026';
+            $hash = password_hash($defaultResetPass, PASSWORD_DEFAULT);
+            $pdo->prepare("INSERT INTO system_settings (setting_key, setting_value) VALUES ('finance_reset_password_hash', ?)")->execute([$hash]);
+            $pdo->prepare("INSERT OR IGNORE INTO system_settings (setting_key, setting_value) VALUES ('finance_reset_password_is_default', '1')")->execute();
+        }
+    } catch (Exception $ex) {}
+
 
     // Ensure checks.check_date allows NULL in SQLite (for checks with unknown maturity date)
     if (DB_DRIVER === 'sqlite') {

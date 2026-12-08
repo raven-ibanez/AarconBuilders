@@ -66,7 +66,9 @@ $pendingCashRequests = $db->query("SELECT * FROM cash_requests WHERE status = 'p
         <h1 class="page-title">Financial Dashboard</h1>
     </div>
     <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
-        <button class="btn btn-primary btn-sm" data-open-modal="modalAddCheck" data-modal-title="New Check &amp; Voucher" data-submit-label="Save Check &amp; Voucher">+ Check / Voucher</button>
+        <button class="btn btn-primary btn-sm" data-open-modal="modalAddCheck"
+            data-modal-title="New Check &amp; Voucher" data-submit-label="Save Check &amp; Voucher">+ Check /
+            Voucher</button>
         <button class="btn btn-outline btn-sm" data-open-modal="modalAddCashRequest">+ Cash Request</button>
         <button class="btn btn-success btn-sm" data-open-modal="modalAddCollection">+ Collection</button>
     </div>
@@ -146,7 +148,7 @@ $pendingCashRequests = $db->query("SELECT * FROM cash_requests WHERE status = 'p
     <!-- Checks for Funding (Boss Review) -->
     <div class="card">
         <div class="card-header">
-            <h3 class="card-title">Checks for Funding (Boss Review)</h3>
+            <h3 class="card-title">Checks for Funding</h3>
             <a href="checks.php" class="btn btn-outline btn-sm">All Checks</a>
         </div>
         <div class="card-body" style="padding: 0;">
@@ -173,7 +175,8 @@ $pendingCashRequests = $db->query("SELECT * FROM cash_requests WHERE status = 'p
                             <?php foreach ($pendingChecks as $chk): ?>
                                 <?php $typeTag = get_check_maturity_tag($chk['issue_date'], $chk['check_date']); ?>
                                 <tr>
-                                    <td style="font-weight: 600; color: var(--text-main);"><?= format_date($chk['issue_date']) ?></td>
+                                    <td style="font-weight: 600; color: var(--text-main);">
+                                        <?= format_date($chk['issue_date']) ?></td>
                                     <td style="font-weight: 600; color: #1e3a8a;"><?= format_date($chk['check_date']) ?></td>
                                     <td>
                                         <?php if ($typeTag === 'Post-Dated Check'): ?>
@@ -189,12 +192,9 @@ $pendingCashRequests = $db->query("SELECT * FROM cash_requests WHERE status = 'p
                                     <td><?= e($chk['payee']) ?></td>
                                     <td class="amount-col"><?= format_money($chk['amount']) ?></td>
                                     <td class="action-cell" style="text-align: center;">
-                                        <button class="btn btn-primary btn-sm btn-ajax-fund" 
-                                            data-check-id="<?= $chk['id'] ?>"
-                                            data-check-num="<?= e($chk['check_number']) ?>"
-                                            data-payee="<?= e($chk['payee']) ?>"
-                                            data-amount="<?= $chk['amount'] ?>"
-                                            data-issue-date="<?= e($chk['issue_date']) ?>"
+                                        <button class="btn btn-primary btn-sm btn-ajax-fund" data-check-id="<?= $chk['id'] ?>"
+                                            data-check-num="<?= e($chk['check_number']) ?>" data-payee="<?= e($chk['payee']) ?>"
+                                            data-amount="<?= $chk['amount'] ?>" data-issue-date="<?= e($chk['issue_date']) ?>"
                                             data-check-date="<?= e($chk['check_date']) ?>"
                                             data-priority="<?= e($chk['priority_status'] ?? 'Standard') ?>">
                                             Fund

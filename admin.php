@@ -53,7 +53,14 @@ $totalCmsDropdowns = count($cmsDropdowns);
 $cmsFields = $db->query("SELECT * FROM custom_fields ORDER BY module ASC, sort_order ASC, id ASC")->fetchAll();
 $totalCmsFields = count($cmsFields);
 
-$activeCmsSub = $_GET['cms_sub'] ?? 'banks';
+// 7. Finance Officer Data Counts (for Admin Data Reset overview)
+$financeChecksCount      = (int)$db->query("SELECT COUNT(*) FROM checks")->fetchColumn();
+$financeCashCount        = (int)$db->query("SELECT COUNT(*) FROM cash_requests")->fetchColumn();
+$financeCollectionsCount = (int)$db->query("SELECT COUNT(*) FROM collections")->fetchColumn();
+$financeTotalRecords     = $financeChecksCount + $financeCashCount + $financeCollectionsCount;
+$isDefaultResetPass      = is_default_finance_reset_password();
+
+$activeCmsSub = $_GET['cms_sub'] ?? $_GET['sub'] ?? 'banks';
 
 require_once __DIR__ . '/includes/header.php';
 ?>
@@ -212,23 +219,6 @@ require_once __DIR__ . '/includes/header.php';
             </div>
         </div>
 
-        <!-- Role Permissions Guide Card -->
-        <div class="card" style="margin-top: 1.5rem; background: var(--bg-subtle);">
-            <div class="card-body">
-                <h4 style="font-size: 0.9rem; font-weight: 700; margin-bottom: 0.5rem;">System Roles &amp; Responsibilities:</h4>
-                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1.25rem; font-size: 0.85rem; color: var(--text-muted);">
-                    <div>
-                        <strong style="color: var(--text-main);">Administrator (System Admin Only)</strong>:
-                        <p style="margin-top: 0.25rem;">Responsible exclusively for managing the system — user accounts, system configuration &amp; company settings, security audit trail monitoring, and database maintenance.</p>
-                    </div>
-                    <div>
-                        <strong style="color: var(--text-main);">Accountant (Financial Operations)</strong>:
-                        <p style="margin-top: 0.25rem;">Manages all operational financial modules — physical checks &amp; post-date funding, petty cash voucher approvals, client collections, and final cash disbursement reporting.</p>
-                    </div>
-                </div>
-            </div>
-        </div>
-
     </div>
 
     <!-- ========================================== -->
@@ -270,18 +260,6 @@ require_once __DIR__ . '/includes/header.php';
         <!-- CMS SUB-PANE 1: BANKS & ROUTING CODES -->
         <!-- ========================================== -->
         <div class="cms-sub-pane <?= $activeCmsSub === 'banks' ? 'active' : '' ?>" id="cmsSubBanks" style="<?= $activeCmsSub === 'banks' ? '' : 'display: none;' ?>">
-            <div class="card" style="margin-bottom: 1.25rem; background: linear-gradient(135deg, rgba(0, 113, 227, 0.06) 0%, rgba(255, 255, 255, 0.7) 100%);">
-                <div class="card-body" style="padding: 1rem 1.25rem;">
-                    <div style="display: flex; gap: 0.85rem; align-items: center;">
-                        <div style="width: 36px; height: 36px; border-radius: 8px; background: rgba(220, 38, 38, 0.08); color: var(--aarcon-red); display: flex; align-items: center; justify-content: center; flex-shrink: 0;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21h18M3 10h18M5 10v11M19 10v11M9 10v11M14 10v11M12 2L2 7h20L12 2z"/></svg></div>
-                        <div style="font-size: 0.86rem; color: var(--text-muted); line-height: 1.5;">
-                            <strong style="color: var(--text-main);">Bank Routing &amp; Check Number Automation:</strong>
-                            Customize accredited banks, branch offices, and <strong>3-digit starting check routing codes</strong>. When an accountant selects a bank (e.g., <em>BDO Unibank</em>), the system immediately prefixes the check number with that bank's designated starting code (e.g. <code>001-</code>).
-                        </div>
-                    </div>
-                </div>
-            </div>
-
             <div class="card">
                 <div class="card-header no-print" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
                     <input type="text" class="search-input" placeholder="Search bank, branch, code..." data-table-search="#banksTable" style="max-width: 320px;">
@@ -375,18 +353,6 @@ require_once __DIR__ . '/includes/header.php';
         <!-- CMS SUB-PANE 2: DROPDOWN CHOICES -->
         <!-- ========================================== -->
         <div class="cms-sub-pane <?= $activeCmsSub === 'dropdowns' ? 'active' : '' ?>" id="cmsSubDropdowns" style="<?= $activeCmsSub === 'dropdowns' ? '' : 'display: none;' ?>">
-            <div class="card" style="margin-bottom: 1.25rem; background: linear-gradient(135deg, rgba(52, 199, 89, 0.06) 0%, rgba(255, 255, 255, 0.7) 100%);">
-                <div class="card-body" style="padding: 1rem 1.25rem;">
-                    <div style="display: flex; gap: 0.85rem; align-items: center;">
-                        <div style="width: 36px; height: 36px; border-radius: 8px; background: rgba(220, 38, 38, 0.08); color: var(--aarcon-red); display: flex; align-items: center; justify-content: center; flex-shrink: 0;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg></div>
-                        <div style="font-size: 0.86rem; color: var(--text-muted); line-height: 1.5;">
-                            <strong style="color: var(--text-main);">Customizable System Dropdowns:</strong>
-                            Manage the selectable options for <strong>Project Districts</strong>, <strong>Expense Categories</strong>, <strong>Payment Methods</strong>, and <strong>Check Priority Statuses</strong>. Any edits or additions instantly propagate to check modals, collection entries, and executive reports.
-                        </div>
-                    </div>
-                </div>
-            </div>
-
             <div class="card">
                 <div class="card-header no-print" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
                     <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
@@ -501,18 +467,6 @@ require_once __DIR__ . '/includes/header.php';
         <!-- CMS SUB-PANE 3: CUSTOM FIELDS -->
         <!-- ========================================== -->
         <div class="cms-sub-pane <?= $activeCmsSub === 'fields' ? 'active' : '' ?>" id="cmsSubFields" style="<?= $activeCmsSub === 'fields' ? '' : 'display: none;' ?>">
-            <div class="card" style="margin-bottom: 1.25rem; background: linear-gradient(135deg, rgba(175, 82, 222, 0.06) 0%, rgba(255, 255, 255, 0.7) 100%);">
-                <div class="card-body" style="padding: 1rem 1.25rem;">
-                    <div style="display: flex; gap: 0.85rem; align-items: center;">
-                        <div style="width: 36px; height: 36px; border-radius: 8px; background: rgba(220, 38, 38, 0.08); color: var(--aarcon-red); display: flex; align-items: center; justify-content: center; flex-shrink: 0;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg></div>
-                        <div style="font-size: 0.86rem; color: var(--text-muted); line-height: 1.5;">
-                            <strong style="color: var(--text-main);">Enterprise Custom Fields Engine:</strong>
-                            Add dynamic fields to <strong>Checks &amp; Vouchers</strong>, <strong>Petty Cash Vouchers</strong>, or <strong>Client Collections</strong>. These custom fields appear automatically in input forms, edit modals, voucher printouts, and reporting sheets.
-                        </div>
-                    </div>
-                </div>
-            </div>
-
             <div class="card">
                 <div class="card-header no-print" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
                     <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
@@ -715,6 +669,78 @@ require_once __DIR__ . '/includes/header.php';
             </form>
         </div>
 
+        <!-- Finance Officer Data Reset & Separate Password Protection -->
+        <div class="card" style="max-width: 800px; margin: 1.5rem auto 0; border: 1px solid rgba(220, 38, 38, 0.25);">
+            <div class="card-header" style="background: rgba(220, 38, 38, 0.04); border-bottom: 1px solid rgba(220, 38, 38, 0.14);">
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; width: 100%;">
+                    <div>
+                        <h3 style="font-size: 1.05rem; font-weight: 700; color: #b91c1c; display: flex; align-items: center; gap: 0.45rem;">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+                            <span>Finance Officer Data Reset (Danger Zone)</span>
+                        </h3>
+                        <p style="font-size: 0.84rem; color: var(--text-muted); margin-top: 0.2rem;">
+                            Clear Finance Officer transaction records (Checks &amp; Vouchers, Cash Requests, Collections). Protected by a separate confirmation password.
+                        </p>
+                    </div>
+                    <span class="badge" style="background: rgba(220, 38, 38, 0.1); color: #b91c1c; font-weight: 700; font-size: 0.75rem;">
+                        <?= number_format($financeTotalRecords) ?> Active Record(s)
+                    </span>
+                </div>
+            </div>
+
+            <div class="card-body">
+                <!-- Live Finance Data Overview -->
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.85rem; margin-bottom: 1.25rem;">
+                    <div style="padding: 0.85rem 1rem; border-radius: 10px; background: var(--bg-subtle); border: 1px solid var(--border-color);">
+                        <div style="font-size: 0.74rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted);">Checks &amp; Vouchers</div>
+                        <div style="font-size: 1.35rem; font-weight: 800; color: var(--text-main); font-family: var(--font-mono); margin-top: 0.2rem;"><?= number_format($financeChecksCount) ?></div>
+                    </div>
+                    <div style="padding: 0.85rem 1rem; border-radius: 10px; background: var(--bg-subtle); border: 1px solid var(--border-color);">
+                        <div style="font-size: 0.74rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted);">Cash Requests</div>
+                        <div style="font-size: 1.35rem; font-weight: 800; color: var(--text-main); font-family: var(--font-mono); margin-top: 0.2rem;"><?= number_format($financeCashCount) ?></div>
+                    </div>
+                    <div style="padding: 0.85rem 1rem; border-radius: 10px; background: var(--bg-subtle); border: 1px solid var(--border-color);">
+                        <div style="font-size: 0.74rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted);">Client Collections</div>
+                        <div style="font-size: 1.35rem; font-weight: 800; color: var(--text-main); font-family: var(--font-mono); margin-top: 0.2rem;"><?= number_format($financeCollectionsCount) ?></div>
+                    </div>
+                </div>
+
+                <!-- Separate Reset Password Status -->
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.85rem; padding: 0.9rem 1rem; border-radius: 10px; background: rgba(15, 23, 42, 0.03); border: 1px solid var(--border-color); margin-bottom: 1.25rem;">
+                    <div>
+                        <div style="font-size: 0.86rem; font-weight: 700; color: var(--text-main); display: flex; align-items: center; gap: 0.45rem;">
+                            <span>Separate Reset Confirmation Password</span>
+                            <?php if ($isDefaultResetPass): ?>
+                                <span class="badge badge-pending" style="font-size: 0.7rem;">Using Default Password</span>
+                            <?php else: ?>
+                                <span class="badge badge-funded" style="font-size: 0.7rem;">Custom Password Set</span>
+                            <?php endif; ?>
+                        </div>
+                        <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 0.2rem;">
+                            This confirmation password is strictly separate from your Admin login password and is required before any Finance Officer data can be wiped.
+                        </div>
+                    </div>
+                    <button type="button" class="btn btn-outline btn-sm" data-open-modal="modalChangeResetPassword">
+                        Change Reset Password
+                    </button>
+                </div>
+
+                <!-- Reset Action Row -->
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.85rem; padding: 1rem; border-radius: 10px; background: rgba(220, 38, 38, 0.05); border: 1px dashed rgba(220, 38, 38, 0.35);">
+                    <div style="max-width: 520px;">
+                        <div style="font-size: 0.9rem; font-weight: 700; color: #b91c1c;">Reset All Finance Officer Data</div>
+                        <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 0.2rem; line-height: 1.45;">
+                            Permanently deletes selected Finance Officer records and resets voucher/record IDs to start fresh.
+                            <strong>User accounts, CMS banks/dropdowns/custom fields, system settings, and audit logs will remain intact.</strong>
+                        </div>
+                    </div>
+                    <button type="button" class="btn btn-danger btn-sm" data-open-modal="modalResetFinanceData" id="btnOpenResetFinanceModal">
+                        Reset Finance Data...
+                    </button>
+                </div>
+            </div>
+        </div>
+
     </div>
 
     <!-- ========================================== -->
@@ -733,6 +759,7 @@ require_once __DIR__ . '/includes/header.php';
                         <a href="admin.php?tab=tab-audit&audit_module=USERS" class="btn btn-sm <?= $auditModuleFilter === 'USERS' ? 'btn-primary' : 'btn-outline' ?>">Users</a>
                         <a href="admin.php?tab=tab-audit&audit_module=CHECKS" class="btn btn-sm <?= $auditModuleFilter === 'CHECKS' ? 'btn-primary' : 'btn-outline' ?>">Checks</a>
                         <a href="admin.php?tab=tab-audit&audit_module=SETTINGS" class="btn btn-sm <?= $auditModuleFilter === 'SETTINGS' ? 'btn-primary' : 'btn-outline' ?>">Settings</a>
+                        <a href="admin.php?tab=tab-audit&audit_module=SYSTEM" class="btn btn-sm <?= $auditModuleFilter === 'SYSTEM' ? 'btn-primary' : 'btn-outline' ?>">System</a>
                     </div>
                 </div>
 
@@ -777,7 +804,7 @@ require_once __DIR__ . '/includes/header.php';
                                             <?php 
                                                 $actionClass = 'badge-pending';
                                                 if (strpos($log['action_type'], 'LOGIN') !== false) $actionClass = 'badge-funded';
-                                                if (strpos($log['action_type'], 'DELETE') !== false) $actionClass = 'badge-danger';
+                                                if (strpos($log['action_type'], 'DELETE') !== false || strpos($log['action_type'], 'RESET') !== false) $actionClass = 'badge-danger';
                                                 if (strpos($log['action_type'], 'FUND') !== false || strpos($log['action_type'], 'APPROVE') !== false) $actionClass = 'badge-funded';
                                             ?>
                                             <span class="badge <?= $actionClass ?>" style="font-size: 0.75rem;">
@@ -1307,6 +1334,124 @@ require_once __DIR__ . '/includes/header.php';
     </div>
 </div>
 
+<!-- ========================================== -->
+<!-- MODAL: CHANGE SEPARATE RESET PASSWORD -->
+<!-- ========================================== -->
+<div class="modal-overlay" id="modalChangeResetPassword">
+    <div class="modal-dialog" style="max-width: 480px;">
+        <div class="modal-header">
+            <h3 class="modal-title">Change Finance Reset Password</h3>
+            <button type="button" class="modal-close">&times;</button>
+        </div>
+        <form action="api/actions.php" method="POST" autocomplete="off">
+            <input type="hidden" name="action" value="update_finance_reset_password">
+            <div class="modal-body">
+                <div style="padding: 0.75rem 0.9rem; border-radius: 10px; background: rgba(15, 23, 42, 0.04); border: 1px solid var(--border-color); font-size: 0.82rem; color: var(--text-muted); margin-bottom: 1rem; line-height: 1.45;">
+                    Set a dedicated confirmation password used exclusively for resetting Finance Officer data. For security, it <strong>must be different</strong> from your regular Admin login password.
+                </div>
+                <div class="form-grid" style="grid-template-columns: 1fr;">
+                    <div class="form-group">
+                        <label class="form-label">Current Admin Login Password <span class="req">*</span></label>
+                        <input type="password" name="admin_password" class="form-control" placeholder="Verify your Admin login password" required autocomplete="current-password">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">New Separate Reset Password <span class="req">*</span></label>
+                        <input type="password" name="new_reset_password" class="form-control" placeholder="Minimum 6 characters (different from login)" minlength="6" required autocomplete="new-password">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Confirm New Reset Password <span class="req">*</span></label>
+                        <input type="password" name="confirm_reset_password" class="form-control" placeholder="Re-enter the new reset password" minlength="6" required autocomplete="new-password">
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline" onclick="closeModal('modalChangeResetPassword')">Cancel</button>
+                <button type="submit" class="btn btn-primary">Save Reset Password</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- ========================================== -->
+<!-- MODAL: CONFIRM RESET FINANCE OFFICER DATA -->
+<!-- ========================================== -->
+<div class="modal-overlay" id="modalResetFinanceData">
+    <div class="modal-dialog" style="max-width: 540px;">
+        <div class="modal-header" style="background: rgba(220, 38, 38, 0.06); border-bottom: 1px solid rgba(220, 38, 38, 0.16);">
+            <h3 class="modal-title" style="color: #b91c1c;">Confirm Finance Officer Data Reset</h3>
+            <button type="button" class="modal-close">&times;</button>
+        </div>
+        <form action="api/actions.php" method="POST" id="formResetFinanceData" autocomplete="off">
+            <input type="hidden" name="action" value="reset_finance_data">
+            <div class="modal-body">
+                <div class="alert alert-danger" style="margin-bottom: 1rem; font-size: 0.82rem; display: block;">
+                    <strong>Irreversible Action:</strong> All records inside the selected Finance Officer modules below will be permanently erased and reset to zero. This action cannot be undone.
+                </div>
+
+                <!-- Module Selection Checkboxes -->
+                <div style="margin-bottom: 1rem;">
+                    <label class="form-label" style="margin-bottom: 0.5rem; display: block;">Select Finance Officer Data to Reset <span class="req">*</span></label>
+                    <div style="display: flex; flex-direction: column; gap: 0.5rem;">
+                        <label style="display: flex; align-items: center; justify-content: space-between; padding: 0.65rem 0.85rem; border: 1px solid var(--border-color); border-radius: 8px; cursor: pointer; background: var(--bg-subtle);">
+                            <span style="display: flex; align-items: center; gap: 0.55rem; font-size: 0.86rem; font-weight: 600; color: var(--text-main);">
+                                <input type="checkbox" name="reset_modules[]" value="checks" class="reset-module-checkbox" checked>
+                                <span>Checks &amp; Check Vouchers</span>
+                            </span>
+                            <span style="font-family: var(--font-mono); font-size: 0.8rem; color: var(--text-muted);"><?= number_format($financeChecksCount) ?> record(s)</span>
+                        </label>
+                        <label style="display: flex; align-items: center; justify-content: space-between; padding: 0.65rem 0.85rem; border: 1px solid var(--border-color); border-radius: 8px; cursor: pointer; background: var(--bg-subtle);">
+                            <span style="display: flex; align-items: center; gap: 0.55rem; font-size: 0.86rem; font-weight: 600; color: var(--text-main);">
+                                <input type="checkbox" name="reset_modules[]" value="cash_requests" class="reset-module-checkbox" checked>
+                                <span>Petty Cash / Cash Requests</span>
+                            </span>
+                            <span style="font-family: var(--font-mono); font-size: 0.8rem; color: var(--text-muted);"><?= number_format($financeCashCount) ?> record(s)</span>
+                        </label>
+                        <label style="display: flex; align-items: center; justify-content: space-between; padding: 0.65rem 0.85rem; border: 1px solid var(--border-color); border-radius: 8px; cursor: pointer; background: var(--bg-subtle);">
+                            <span style="display: flex; align-items: center; gap: 0.55rem; font-size: 0.86rem; font-weight: 600; color: var(--text-main);">
+                                <input type="checkbox" name="reset_modules[]" value="collections" class="reset-module-checkbox" checked>
+                                <span>Client Collections &amp; Cashed Reports</span>
+                            </span>
+                            <span style="font-family: var(--font-mono); font-size: 0.8rem; color: var(--text-muted);"><?= number_format($financeCollectionsCount) ?> record(s)</span>
+                        </label>
+                    </div>
+                    <small style="display: block; margin-top: 0.45rem; font-size: 0.75rem; color: var(--text-muted);">
+                        Preserved safely: User accounts, CMS banks/dropdowns/custom fields, system settings, and security audit trail.
+                    </small>
+                </div>
+
+                <!-- Separate Reset Password Verification -->
+                <div class="form-group" style="margin-bottom: 0.9rem;">
+                    <label class="form-label" for="financeResetPasswordInput">
+                        Enter Separate Finance Reset Password <span class="req">*</span>
+                    </label>
+                    <div style="display: flex; gap: 0.45rem;">
+                        <input
+                            type="password"
+                            name="reset_password"
+                            id="financeResetPasswordInput"
+                            class="form-control"
+                            placeholder="Enter dedicated reset password (not your login password)"
+                            required
+                            autocomplete="off"
+                        >
+                        <button type="button" class="btn btn-outline btn-sm" id="toggleResetPassVis" style="flex-shrink: 0;">Show</button>
+                    </div>
+                </div>
+
+                <!-- Explicit Acknowledgement -->
+                <label style="display: flex; align-items: flex-start; gap: 0.55rem; font-size: 0.82rem; color: var(--text-main); cursor: pointer; padding: 0.6rem 0.75rem; border-radius: 8px; background: rgba(220, 38, 38, 0.04); border: 1px solid rgba(220, 38, 38, 0.16);">
+                    <input type="checkbox" name="confirm_ack" id="confirmResetAck" value="1" required style="margin-top: 2px;">
+                    <span>I understand that this will permanently wipe the selected Finance Officer data and cannot be undone.</span>
+                </label>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline" onclick="closeModal('modalResetFinanceData')">Cancel</button>
+                <button type="submit" class="btn btn-danger" id="btnSubmitResetFinanceData">Confirm &amp; Reset Finance Data</button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <script>
     // Tab switching helper
     function switchAdminTab(tabId) {
@@ -1325,13 +1470,15 @@ require_once __DIR__ . '/includes/header.php';
         }
     }
 
-    document.addEventListener('DOMContentLoaded', () => {
-        // 1. Edit User modal populate logic
-        document.querySelectorAll('.btn-edit-user').forEach(btn => {
-            btn.addEventListener('click', () => {
-                const userJson = btn.getAttribute('data-user');
-                if (!userJson) return;
+    if (!window.__adminDelegatedBound) {
+        window.__adminDelegatedBound = true;
 
+        document.addEventListener('click', (e) => {
+            // 1. Edit User modal populate logic
+            const editUserBtn = e.target.closest('.btn-edit-user');
+            if (editUserBtn) {
+                const userJson = editUserBtn.getAttribute('data-user');
+                if (!userJson) return;
                 const user = JSON.parse(userJson);
                 document.getElementById('editUserId').value = user.id;
                 document.getElementById('editFullName').value = user.full_name;
@@ -1342,27 +1489,26 @@ require_once __DIR__ . '/includes/header.php';
                 if (document.getElementById('editAvatarColor')) {
                     document.getElementById('editAvatarColor').value = user.avatar_color || '#dc2626';
                 }
-
                 openModal('modalEditUser');
-            });
-        });
+                return;
+            }
 
-        // 2. CMS Sub-Tab switching logic
-        const cmsSubTabs = document.querySelectorAll('.cms-sub-tab');
-        const cmsSubPanes = document.querySelectorAll('.cms-sub-pane');
-        const btnAddBank = document.getElementById('btnTriggerAddBank');
-        const btnAddDropdown = document.getElementById('btnTriggerAddDropdown');
-        const btnAddField = document.getElementById('btnTriggerAddField');
-
-        cmsSubTabs.forEach(tab => {
-            tab.addEventListener('click', (e) => {
+            // 2. CMS Sub-Tab switching logic
+            const cmsTab = e.target.closest('.cms-sub-tab');
+            if (cmsTab) {
                 e.preventDefault();
                 e.stopPropagation();
 
-                cmsSubTabs.forEach(t => t.classList.remove('active'));
-                tab.classList.add('active');
+                const cmsSubTabs = document.querySelectorAll('.cms-sub-tab');
+                const cmsSubPanes = document.querySelectorAll('.cms-sub-pane');
+                const btnAddBank = document.getElementById('btnTriggerAddBank');
+                const btnAddDropdown = document.getElementById('btnTriggerAddDropdown');
+                const btnAddField = document.getElementById('btnTriggerAddField');
 
-                const targetSelector = tab.getAttribute('data-cms-target');
+                cmsSubTabs.forEach(t => t.classList.remove('active'));
+                cmsTab.classList.add('active');
+
+                const targetSelector = cmsTab.getAttribute('data-cms-target');
                 cmsSubPanes.forEach(pane => {
                     pane.style.display = 'none';
                     pane.classList.remove('active');
@@ -1374,14 +1520,12 @@ require_once __DIR__ . '/includes/header.php';
                     activePane.classList.add('active');
                 }
 
-                // Switch corresponding action button
                 if (btnAddBank && btnAddDropdown && btnAddField) {
                     btnAddBank.style.display = (targetSelector === '#cmsSubBanks') ? 'inline-flex' : 'none';
                     btnAddDropdown.style.display = (targetSelector === '#cmsSubDropdowns') ? 'inline-flex' : 'none';
                     btnAddField.style.display = (targetSelector === '#cmsSubFields') ? 'inline-flex' : 'none';
                 }
 
-                // Persist CMS sub-tab to URL without page reload
                 try {
                     const subKey = (targetSelector === '#cmsSubBanks') ? 'banks' : ((targetSelector === '#cmsSubDropdowns') ? 'dropdowns' : 'fields');
                     const url = new URL(window.location.href);
@@ -1389,16 +1533,15 @@ require_once __DIR__ . '/includes/header.php';
                     url.searchParams.set('cms_sub', subKey);
                     window.history.replaceState({}, '', url.toString());
                 } catch (err) {}
-            });
-        });
+                return;
+            }
 
-        // 3. Edit Bank modal populate logic
-        document.querySelectorAll('.btn-edit-bank').forEach(btn => {
-            btn.addEventListener('click', () => {
-                const bankJson = btn.getAttribute('data-bank');
+            // 3. Edit Bank modal populate logic
+            const editBankBtn = e.target.closest('.btn-edit-bank');
+            if (editBankBtn) {
+                const bankJson = editBankBtn.getAttribute('data-bank');
                 if (!bankJson) return;
                 const b = JSON.parse(bankJson);
-
                 document.getElementById('editBankId').value = b.id;
                 document.getElementById('editBankName').value = b.bank_name;
                 document.getElementById('editBankBranch').value = b.branch;
@@ -1406,36 +1549,32 @@ require_once __DIR__ . '/includes/header.php';
                 document.getElementById('editBankAccount').value = b.account_number || '';
                 document.getElementById('editBankSort').value = b.sort_order || 0;
                 document.getElementById('editBankStatus').value = b.status || 'active';
-
                 openModal('modalEditBank');
-            });
-        });
+                return;
+            }
 
-        // 4. Edit Dropdown Item modal populate logic
-        document.querySelectorAll('.btn-edit-dropdown').forEach(btn => {
-            btn.addEventListener('click', () => {
-                const itemJson = btn.getAttribute('data-item');
+            // 4. Edit Dropdown Item modal populate logic
+            const editDropdownBtn = e.target.closest('.btn-edit-dropdown');
+            if (editDropdownBtn) {
+                const itemJson = editDropdownBtn.getAttribute('data-item');
                 if (!itemJson) return;
                 const it = JSON.parse(itemJson);
-
                 document.getElementById('editItemId').value = it.id;
                 document.getElementById('editItemCategory').value = it.category;
                 document.getElementById('editItemKey').value = it.item_key;
                 document.getElementById('editItemLabel').value = it.item_label;
                 document.getElementById('editItemSort').value = it.sort_order || 0;
                 document.getElementById('editItemStatus').value = it.status || 'active';
-
                 openModal('modalEditDropdown');
-            });
-        });
+                return;
+            }
 
-        // 5. Edit Custom Field modal populate logic
-        document.querySelectorAll('.btn-edit-custom-field').forEach(btn => {
-            btn.addEventListener('click', () => {
-                const fieldJson = btn.getAttribute('data-field');
+            // 5. Edit Custom Field modal populate logic
+            const editFieldBtn = e.target.closest('.btn-edit-custom-field');
+            if (editFieldBtn) {
+                const fieldJson = editFieldBtn.getAttribute('data-field');
                 if (!fieldJson) return;
                 const f = JSON.parse(fieldJson);
-
                 document.getElementById('editFieldId').value = f.id;
                 document.getElementById('editFieldModule').value = f.module;
                 document.getElementById('editFieldLabel').value = f.field_label;
@@ -1451,22 +1590,21 @@ require_once __DIR__ . '/includes/header.php';
                 if (optGroup) {
                     optGroup.style.display = (f.field_type === 'select') ? 'block' : 'none';
                 }
-
                 openModal('modalEditCustomField');
-            });
-        });
+                return;
+            }
 
-        // 6. Dropdown Category client-side filter pills
-        document.querySelectorAll('.filter-dd-cat').forEach(pill => {
-            pill.addEventListener('click', () => {
+            // 6. Dropdown Category client-side filter pills
+            const ddPill = e.target.closest('.filter-dd-cat');
+            if (ddPill) {
                 document.querySelectorAll('.filter-dd-cat').forEach(p => {
                     p.classList.remove('btn-primary');
                     p.classList.add('btn-outline');
                 });
-                pill.classList.remove('btn-outline');
-                pill.classList.add('btn-primary');
+                ddPill.classList.remove('btn-outline');
+                ddPill.classList.add('btn-primary');
 
-                const targetCat = pill.getAttribute('data-cat');
+                const targetCat = ddPill.getAttribute('data-cat');
                 document.querySelectorAll('#dropdownsTable tbody tr').forEach(row => {
                     if (targetCat === 'all') {
                         row.style.display = '';
@@ -1475,20 +1613,20 @@ require_once __DIR__ . '/includes/header.php';
                         row.style.display = (rowCat === targetCat) ? '' : 'none';
                     }
                 });
-            });
-        });
+                return;
+            }
 
-        // 7. Custom Field Module client-side filter pills
-        document.querySelectorAll('.filter-cf-mod').forEach(pill => {
-            pill.addEventListener('click', () => {
+            // 7. Custom Field Module client-side filter pills
+            const cfPill = e.target.closest('.filter-cf-mod');
+            if (cfPill) {
                 document.querySelectorAll('.filter-cf-mod').forEach(p => {
                     p.classList.remove('btn-primary');
                     p.classList.add('btn-outline');
                 });
-                pill.classList.remove('btn-outline');
-                pill.classList.add('btn-primary');
+                cfPill.classList.remove('btn-outline');
+                cfPill.classList.add('btn-primary');
 
-                const targetMod = pill.getAttribute('data-mod');
+                const targetMod = cfPill.getAttribute('data-mod');
                 document.querySelectorAll('#fieldsTable tbody tr').forEach(row => {
                     if (targetMod === 'all') {
                         row.style.display = '';
@@ -1497,9 +1635,36 @@ require_once __DIR__ . '/includes/header.php';
                         row.style.display = (rowMod === targetMod) ? '' : 'none';
                     }
                 });
-            });
+                return;
+            }
+
+            // 8. Finance Officer Data Reset Modal password visibility toggle
+            const toggleResetPassBtn = e.target.closest('#toggleResetPassVis');
+            if (toggleResetPassBtn) {
+                const resetPassInput = document.getElementById('financeResetPasswordInput');
+                if (resetPassInput) {
+                    const isHidden = resetPassInput.type === 'password';
+                    resetPassInput.type = isHidden ? 'text' : 'password';
+                    toggleResetPassBtn.textContent = isHidden ? 'Hide' : 'Show';
+                }
+            }
         });
-    });
+
+        // Validate at least one module selected before reset submit
+        document.addEventListener('submit', (e) => {
+            if (e.target && e.target.id === 'formResetFinanceData') {
+                const checkedModules = e.target.querySelectorAll('.reset-module-checkbox:checked');
+                if (checkedModules.length === 0) {
+                    e.preventDefault();
+                    if (typeof showModalAlert === 'function') {
+                        showModalAlert(e.target.closest('.modal-overlay'), 'danger', 'Please select at least one Finance Officer data module to reset.');
+                    } else {
+                        alert('Please select at least one Finance Officer data module to reset.');
+                    }
+                }
+            }
+        }, true);
+    }
 </script>
 
 <?php require_once __DIR__ . '/includes/footer.php'; ?>

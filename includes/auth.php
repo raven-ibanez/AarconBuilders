@@ -213,3 +213,79 @@ function set_system_setting(string $key, string $value): bool {
         }
     }
 }
+
+/**
+ * Retrieve the hashed separate Finance Data Reset confirmation password directly from DB
+ */
+function get_finance_reset_password_hash(): string {
+    try {
+        $db = get_db();
+        $stmt = $db->prepare('SELECT setting_value FROM system_settings WHERE setting_key = ? LIMIT 1');
+        $stmt->execute(['finance_reset_password_hash']);
+        $val = $stmt->fetchColumn();
+        return is_string($val) ? $val : '';
+    } catch (Exception $e) {
+        return '';
+    }
+}
+
+/**
+ * Check whether the Finance Data Reset password is still using the initial default
+ */
+function is_default_finance_reset_password(): bool {
+    try {
+        $db = get_db();
+        $stmt = $db->prepare('SELECT setting_value FROM system_settings WHERE setting_key = ? LIMIT 1');
+        $stmt->execute(['finance_reset_password_is_default']);
+        $val = $stmt->fetchColumn();
+        return $val === '1';
+    } catch (Exception $e) {
+        return false;
+    }
+}
+
+/**
+ * Verify a candidate password against the separate Finance Data Reset confirmation password
+ */
+function verify_finance_reset_password(string $inputPassword): bool {
+    if ($inputPassword === '') {
+        return false;
+    }
+    $hash = get_finance_reset_password_hash();
+    if ($hash === '') {
+        return false;
+    }
+    return password_verify($inputPassword, $hash);
+}
+
+/**
+ * Save a new separate Finance Data Reset confirmation password (hashed)
+ */
+function update_finance_reset_password(string $newPassword): bool {
+    $hash = password_hash($newPassword, PASSWORD_DEFAULT);
+    $ok1 = set_system_setting('finance_reset_password_hash', $hash);
+    $ok2 = set_system_setting('finance_reset_password_is_default', '0');
+    return $ok1 && $ok2;
+}
+
+/**
+ * Verify a password against the currently logged-in administrator's login password
+ */
+function verify_current_admin_password(string $inputPassword): bool {
+    if ($inputPassword === '' || !is_admin()) {
+        return false;
+    }
+    $user = current_user();
+    if (!$user || empty($user['id'])) {
+        return false;
+    }
+    try {
+        $db = get_db();
+        $stmt = $db->prepare('SELECT password FROM users WHERE id = ? AND role = "admin" LIMIT 1');
+        $stmt->execute([(int)$user['id']]);
+        $hash = $stmt->fetchColumn();
+        return is_string($hash) && password_verify($inputPassword, $hash);
+    } catch (Exception $e) {
+        return false;
+    }
+}

@@ -20,15 +20,20 @@ document.addEventListener('DOMContentLoaded', () => {
     initEditCashRequestModal();
     initCashTableFilteredTotal();
     initReportColumnToggles();
+    initFlashAutoDismiss();
+    initAjaxForms();
+    initExcelInlineEditing();
 });
 
 // ==========================================
-// TABS CONTROLLER
+// TABS CONTROLLER (Event Delegated)
 // ==========================================
 function initTabs() {
-    const tabBtns = document.querySelectorAll('.tab-btn[data-tab]');
-    tabBtns.forEach(btn => {
-        btn.addEventListener('click', (e) => {
+    if (!window._tabsBound) {
+        window._tabsBound = true;
+        document.addEventListener('click', (e) => {
+            const btn = e.target.closest('.tab-btn[data-tab]');
+            if (!btn) return;
             const targetId = btn.getAttribute('data-tab');
             if (!targetId) return;
 
@@ -50,7 +55,7 @@ function initTabs() {
 
             btn.classList.add('active');
 
-            // Persist active tab so page reloads do not reset user view
+            // Persist active tab so navigation does not reset user view
             try {
                 const pageName = window.location.pathname.split('/').pop() || 'index.php';
                 localStorage.setItem(`aarcon_active_tab_${pageName}`, targetId);
@@ -61,7 +66,7 @@ function initTabs() {
                 window.history.replaceState({}, '', url.toString());
             } catch (err) {}
         });
-    });
+    }
 
     // Auto-restore tab from localStorage if not explicitly in URL
     try {
@@ -80,12 +85,16 @@ function initTabs() {
 }
 
 // ==========================================
-// MODAL CONTROLLER
+// MODAL CONTROLLER (Event Delegated)
 // ==========================================
 function initModals() {
-    // Open Modal buttons
-    document.querySelectorAll('[data-open-modal]').forEach(trigger => {
-        trigger.addEventListener('click', (e) => {
+    if (window._modalsBound) return;
+    window._modalsBound = true;
+
+    document.addEventListener('click', (e) => {
+        // Open Modal buttons
+        const trigger = e.target.closest('[data-open-modal]');
+        if (trigger) {
             e.preventDefault();
             const modalId = trigger.getAttribute('data-open-modal');
             const modal = document.getElementById(modalId);
@@ -104,20 +113,20 @@ function initModals() {
                 }
             }
             openModal(modalId);
-        });
-    });
+            return;
+        }
 
-    // Close Modal buttons & overlay click
-    document.querySelectorAll('.modal-overlay').forEach(overlay => {
-        overlay.addEventListener('click', (e) => {
-            if (e.target === overlay) {
-                closeModal(overlay.id);
-            }
-        });
-
-        const closeBtn = overlay.querySelector('.modal-close');
+        // Close Modal button
+        const closeBtn = e.target.closest('.modal-close');
         if (closeBtn) {
-            closeBtn.addEventListener('click', () => closeModal(overlay.id));
+            const overlay = closeBtn.closest('.modal-overlay');
+            if (overlay) closeModal(overlay.id);
+            return;
+        }
+
+        // Overlay backdrop click
+        if (e.target.classList && e.target.classList.contains('modal-overlay')) {
+            closeModal(e.target.id);
         }
     });
 
@@ -458,49 +467,49 @@ function initFundCheckModal() {
     const fundPriorityStatus = document.getElementById('fundPriorityStatus');
     const formFundCheck = document.getElementById('formFundCheck');
 
-    // Trigger modal when clicking .btn-ajax-fund
-    document.querySelectorAll('.btn-ajax-fund').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-            e.preventDefault();
-            const checkId = btn.getAttribute('data-check-id');
-            const checkNum = btn.getAttribute('data-check-num') || '';
-            const payee = btn.getAttribute('data-payee') || '';
-            const amount = btn.getAttribute('data-amount') || '0';
-            const issueDate = btn.getAttribute('data-issue-date') || '';
-            const checkDate = btn.getAttribute('data-check-date') || '';
-            const priority = btn.getAttribute('data-priority') || 'Standard';
+    // Trigger modal when clicking .btn-ajax-fund (event delegated)
+    document.addEventListener('click', (e) => {
+        const btn = e.target.closest('.btn-ajax-fund');
+        if (!btn) return;
+        e.preventDefault();
+        const checkId = btn.getAttribute('data-check-id');
+        const checkNum = btn.getAttribute('data-check-num') || '';
+        const payee = btn.getAttribute('data-payee') || '';
+        const amount = btn.getAttribute('data-amount') || '0';
+        const issueDate = btn.getAttribute('data-issue-date') || '';
+        const checkDate = btn.getAttribute('data-check-date') || '';
+        const priority = btn.getAttribute('data-priority') || 'Standard';
 
-            if (fundModal && fundCheckId && fundChequeDateInput) {
-                fundCheckId.value = checkId;
-                if (fundCheckNumberText) fundCheckNumberText.textContent = `Check #${checkNum}`;
-                if (fundCheckPayeeText) fundCheckPayeeText.textContent = payee;
-                if (fundCheckAmountText) fundCheckAmountText.textContent = '₱ ' + parseFloat(amount).toLocaleString('en-US', { minimumFractionDigits: 2 });
-                if (fundCheckIssueDateText) fundCheckIssueDateText.textContent = issueDate || '-';
-                
-                // Default cheque date to current check date or today
-                fundChequeDateInput.value = checkDate || new Date().toISOString().split('T')[0];
-                if (fundPriorityStatus) fundPriorityStatus.value = priority;
+        if (fundModal && fundCheckId && fundChequeDateInput) {
+            fundCheckId.value = checkId;
+            if (fundCheckNumberText) fundCheckNumberText.textContent = `Check #${checkNum}`;
+            if (fundCheckPayeeText) fundCheckPayeeText.textContent = payee;
+            if (fundCheckAmountText) fundCheckAmountText.textContent = '₱ ' + parseFloat(amount).toLocaleString('en-US', { minimumFractionDigits: 2 });
+            if (fundCheckIssueDateText) fundCheckIssueDateText.textContent = issueDate || '-';
+            
+            // Default cheque date to current check date or today
+            fundChequeDateInput.value = checkDate || new Date().toISOString().split('T')[0];
+            if (fundPriorityStatus) fundPriorityStatus.value = priority;
 
-                openModal('modalFundCheck');
-            } else {
-                // Fallback prompt for cheque date if modal not on page
-                const promptDate = prompt(`Confirm Cheque Date for funding Check #${checkNum}:`, checkDate || new Date().toISOString().split('T')[0]);
-                if (promptDate) {
-                    executeFundAjax(checkId, promptDate, btn);
-                }
+            openModal('modalFundCheck');
+        } else {
+            // Fallback prompt for cheque date if modal not on page
+            const promptDate = prompt(`Confirm Cheque Date for funding Check #${checkNum}:`, checkDate || new Date().toISOString().split('T')[0]);
+            if (promptDate) {
+                executeFundAjax(checkId, promptDate, btn);
             }
-        });
+        }
     });
 
     if (formFundCheck) {
         formFundCheck.addEventListener('submit', async (e) => {
             e.preventDefault();
-            const checkId = fundCheckId.value;
             const chequeDate = fundChequeDateInput.value;
             const submitBtn = formFundCheck.querySelector('button[type="submit"]');
+            const origBtnHtml = submitBtn ? submitBtn.innerHTML : '';
 
             if (!chequeDate) {
-                alert('Please input the Cheque Date before proceeding with funding.');
+                showModalAlert(fundModal, 'danger', 'Please input the Cheque Date before proceeding with funding.');
                 fundChequeDateInput.focus();
                 return;
             }
@@ -523,21 +532,18 @@ function initFundCheckModal() {
 
                 if (result.success) {
                     closeModal('modalFundCheck');
-                    showToast('success', result.message);
-                    setTimeout(() => window.location.reload(), 800);
+                    await refreshWorkspaceInPlace();
+                    showFlashBanner('success', result.message);
                 } else {
-                    alert(result.message || 'Funding failed.');
-                    if (submitBtn) {
-                        submitBtn.disabled = false;
-                        submitBtn.innerHTML = 'Confirm &amp; Fund Check';
-                    }
+                    showModalAlert(fundModal, 'danger', result.message || 'Funding failed.');
                 }
             } catch (err) {
                 console.error(err);
-                alert('Connection error occurred.');
+                showModalAlert(fundModal, 'danger', 'Connection error occurred.');
+            } finally {
                 if (submitBtn) {
                     submitBtn.disabled = false;
-                    submitBtn.innerHTML = 'Confirm &amp; Fund Check';
+                    submitBtn.innerHTML = origBtnHtml;
                 }
             }
         });
@@ -587,34 +593,35 @@ function initEditCheckDateModal() {
     dateInput.addEventListener('change', updateModalDateHint);
     dateInput.addEventListener('input', updateModalDateHint);
 
-    // Bind triggers to open edit modal
-    document.querySelectorAll('.btn-edit-check-date').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-            e.preventDefault();
-            const checkId = btn.getAttribute('data-check-id');
-            const checkNum = btn.getAttribute('data-check-num') || '---';
-            const payee = btn.getAttribute('data-payee') || '-';
-            const amount = parseFloat(btn.getAttribute('data-amount') || 0);
-            const issueDate = btn.getAttribute('data-issue-date') || '';
-            const checkDate = btn.getAttribute('data-check-date') || '';
+    // Bind triggers to open edit modal (event delegated)
+    document.addEventListener('click', (e) => {
+        const btn = e.target.closest('.btn-edit-check-date');
+        if (!btn) return;
+        e.preventDefault();
+        const checkId = btn.getAttribute('data-check-id');
+        const checkNum = btn.getAttribute('data-check-num') || '---';
+        const payee = btn.getAttribute('data-payee') || '-';
+        const amount = parseFloat(btn.getAttribute('data-amount') || 0);
+        const issueDate = btn.getAttribute('data-issue-date') || '';
+        const checkDate = btn.getAttribute('data-check-date') || '';
 
-            checkIdInput.value = checkId;
-            issueDateVal.value = issueDate;
-            dateInput.value = checkDate;
+        checkIdInput.value = checkId;
+        issueDateVal.value = issueDate;
+        dateInput.value = checkDate;
 
-            document.getElementById('editCheckNumberText').textContent = 'Check #' + checkNum;
-            document.getElementById('editCheckPayeeText').textContent = payee;
-            document.getElementById('editCheckAmountText').textContent = '₱ ' + amount.toLocaleString('en-US', { minimumFractionDigits: 2 });
-            document.getElementById('editCheckIssueDateText').textContent = issueDate || '-';
+        document.getElementById('editCheckNumberText').textContent = 'Check #' + checkNum;
+        document.getElementById('editCheckPayeeText').textContent = payee;
+        document.getElementById('editCheckAmountText').textContent = '₱ ' + amount.toLocaleString('en-US', { minimumFractionDigits: 2 });
+        document.getElementById('editCheckIssueDateText').textContent = issueDate || '-';
 
-            updateModalDateHint();
-            openModal('modalEditCheckDate');
-        });
+        updateModalDateHint();
+        openModal('modalEditCheckDate');
     });
 
     form.addEventListener('submit', async (e) => {
         e.preventDefault();
         const submitBtn = form.querySelector('button[type="submit"]');
+        const origBtnHtml = submitBtn ? submitBtn.innerHTML : '';
         if (submitBtn) {
             submitBtn.disabled = true;
             submitBtn.innerHTML = '<span class="spinner"></span> Saving...';
@@ -633,21 +640,18 @@ function initEditCheckDateModal() {
 
             if (result.success) {
                 closeModal('modalEditCheckDate');
-                showToast('success', result.message);
-                setTimeout(() => window.location.reload(), 600);
+                await refreshWorkspaceInPlace();
+                showFlashBanner('success', result.message);
             } else {
-                alert(result.message || 'Failed to update check date.');
-                if (submitBtn) {
-                    submitBtn.disabled = false;
-                    submitBtn.innerHTML = 'Save Check Date';
-                }
+                showModalAlert(modal, 'danger', result.message || 'Failed to update check date.');
             }
         } catch (err) {
             console.error(err);
-            alert('Connection error occurred.');
+            showModalAlert(modal, 'danger', 'Connection error occurred.');
+        } finally {
             if (submitBtn) {
                 submitBtn.disabled = false;
-                submitBtn.innerHTML = 'Save Check Date';
+                submitBtn.innerHTML = origBtnHtml;
             }
         }
     });
@@ -764,43 +768,43 @@ function initEditCollectionModal() {
         }
     });
 
-    // Populate modal when clicking .btn-edit-collection
-    document.querySelectorAll('.btn-edit-collection').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-            e.preventDefault();
-            const dataStr = btn.getAttribute('data-collection');
-            if (!dataStr) return;
+    // Populate modal when clicking .btn-edit-collection (event delegated)
+    document.addEventListener('click', (e) => {
+        const btn = e.target.closest('.btn-edit-collection');
+        if (!btn) return;
+        e.preventDefault();
+        const dataStr = btn.getAttribute('data-collection');
+        if (!dataStr) return;
 
-            try {
-                const item = JSON.parse(dataStr);
-                idInput.value = item.id || '';
-                if (contractIdInput) contractIdInput.value = item.contract_id || '';
-                receiptInput.value = item.receipt_no || '';
-                dateInput.value = item.collection_date || '';
-                if (expectedDateInput) expectedDateInput.value = item.expected_collection_date || '';
-                clientInput.value = item.client_name || '';
-                projectInput.value = item.project_name || '';
-                districtSelect.value = item.project_district || '';
-                contractInput.value = item.contract_amount || '';
-                if (netInput) netInput.value = (item.net_amount !== null && item.net_amount !== undefined && item.net_amount !== '') ? item.net_amount : (item.amount || '');
-                amountInput.value = item.amount || '';
-                if (deductionInput) deductionInput.value = (item.deduction !== null && item.deduction !== undefined && item.deduction !== '') ? item.deduction : '';
-                if (netColInput) netColInput.value = (item.net_collections !== null && item.net_collections !== undefined && item.net_collections !== '') ? item.net_collections : '';
-                if (billingOnProcessInput) billingOnProcessInput.value = (item.billing_on_process !== null && item.billing_on_process !== undefined && item.billing_on_process !== '') ? item.billing_on_process : '';
-                methodSelect.value = item.payment_method || 'Bank Deposit';
-                statusSelect.value = item.status || 'collected';
-                refInput.value = item.reference_no || '';
-                receivedInput.value = item.received_by || '';
-                notesInput.value = item.notes || '';
+        try {
+            const item = JSON.parse(dataStr);
+            idInput.value = item.id || '';
+            if (contractIdInput) contractIdInput.value = item.contract_id || '';
+            receiptInput.value = item.receipt_no || '';
+            dateInput.value = item.collection_date || '';
+            if (expectedDateInput) expectedDateInput.value = item.expected_collection_date || '';
+            clientInput.value = item.client_name || '';
+            projectInput.value = item.project_name || '';
+            districtSelect.value = item.project_district || '';
+            contractInput.value = item.contract_amount || '';
+            if (netInput) netInput.value = (item.net_amount !== null && item.net_amount !== undefined && item.net_amount !== '') ? item.net_amount : (item.amount || '');
+            amountInput.value = item.amount || '';
+            if (deductionInput) deductionInput.value = (item.deduction !== null && item.deduction !== undefined && item.deduction !== '') ? item.deduction : '';
+            if (netColInput) netColInput.value = (item.net_collections !== null && item.net_collections !== undefined && item.net_collections !== '') ? item.net_collections : '';
+            if (billingOnProcessInput) billingOnProcessInput.value = (item.billing_on_process !== null && item.billing_on_process !== undefined && item.billing_on_process !== '') ? item.billing_on_process : '';
+            methodSelect.value = item.payment_method || 'Bank Deposit';
+            statusSelect.value = item.status || 'collected';
+            refInput.value = item.reference_no || '';
+            receivedInput.value = item.received_by || '';
+            notesInput.value = item.notes || '';
 
-                recalculateEdit();
-                populateModalCustomFields(modal, item.custom_fields);
-                openModal('modalEditCollection');
-            } catch (err) {
-                console.error('Failed to parse collection data:', err);
-                alert('Error opening collection editor.');
-            }
-        });
+            recalculateEdit();
+            populateModalCustomFields(modal, item.custom_fields);
+            openModal('modalEditCollection');
+        } catch (err) {
+            console.error('Failed to parse collection data:', err);
+            showFlashBanner('danger', 'Error opening collection editor.');
+        }
     });
 
     form.addEventListener('submit', async (e) => {
@@ -809,11 +813,12 @@ function initEditCollectionModal() {
         const contract = parseFloat(contractInput ? contractInput.value : 0) || 0;
         const amountCollected = parseFloat(amountInput ? amountInput.value : 0) || 0;
         if (contract > 0 && amountCollected > contract) {
-            alert(`Validation Error: Amount Collected (${formatPHP(amountCollected)}) cannot exceed Contract Amount (${formatPHP(contract)}).`);
+            showModalAlert(modal, 'danger', `Validation Error: Amount Collected (${formatPHP(amountCollected)}) cannot exceed Contract Amount (${formatPHP(contract)}).`);
             amountInput.focus();
             return;
         }
         const submitBtn = form.querySelector('button[type="submit"]');
+        const origBtnHtml = submitBtn ? submitBtn.innerHTML : '';
         if (submitBtn) {
             submitBtn.disabled = true;
             submitBtn.innerHTML = '<span class="spinner"></span> Updating...';
@@ -832,21 +837,18 @@ function initEditCollectionModal() {
 
             if (result.success) {
                 closeModal('modalEditCollection');
-                showToast('success', result.message);
-                setTimeout(() => window.location.reload(), 600);
+                await refreshWorkspaceInPlace();
+                showFlashBanner('success', result.message);
             } else {
-                alert(result.message || 'Failed to update collection.');
-                if (submitBtn) {
-                    submitBtn.disabled = false;
-                    submitBtn.innerHTML = 'Update Collection';
-                }
+                showModalAlert(modal, 'danger', result.message || 'Failed to update collection.');
             }
         } catch (err) {
             console.error(err);
-            alert('Connection error occurred while updating collection.');
+            showModalAlert(modal, 'danger', 'Connection error occurred while updating collection.');
+        } finally {
             if (submitBtn) {
                 submitBtn.disabled = false;
-                submitBtn.innerHTML = 'Update Collection';
+                submitBtn.innerHTML = origBtnHtml;
             }
         }
     });
@@ -877,44 +879,45 @@ function initEditCheckModal() {
     const statusSelect   = document.getElementById('editCheckStatus');
     const remarksInput   = document.getElementById('editCheckRemarks');
 
-    document.querySelectorAll('.btn-edit-check').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-            e.preventDefault();
-            const dataStr = btn.getAttribute('data-check');
-            if (!dataStr) return;
+    document.addEventListener('click', (e) => {
+        const btn = e.target.closest('.btn-edit-check');
+        if (!btn) return;
+        e.preventDefault();
+        const dataStr = btn.getAttribute('data-check');
+        if (!dataStr) return;
 
-            try {
-                const item = JSON.parse(dataStr);
-                idInput.value = item.id || '';
-                numberInput.value = item.check_number || '';
-                voucherInput.value = item.voucher_number || '';
-                bankInput.value = item.bank_name || '';
-                accountInput.value = item.account_number || '';
-                payeeInput.value = item.payee || '';
-                amountInput.value = item.amount || '';
-                prioritySelect.value = item.priority_status || 'Standard';
-                issueDateInput.value = item.issue_date || '';
-                checkDateInput.value = item.check_date || '';
-                projectInput.value = item.project_name || '';
-                districtSelect.value = item.project_district || '';
-                categoryInput.value = item.category || 'Materials';
-                statusSelect.value = item.status || 'funded';
-                remarksInput.value = item.remarks || '';
+        try {
+            const item = JSON.parse(dataStr);
+            idInput.value = item.id || '';
+            numberInput.value = item.check_number || '';
+            voucherInput.value = item.voucher_number || '';
+            bankInput.value = item.bank_name || '';
+            accountInput.value = item.account_number || '';
+            payeeInput.value = item.payee || '';
+            amountInput.value = item.amount || '';
+            prioritySelect.value = item.priority_status || 'Standard';
+            issueDateInput.value = item.issue_date || '';
+            checkDateInput.value = item.check_date || '';
+            projectInput.value = item.project_name || '';
+            districtSelect.value = item.project_district || '';
+            categoryInput.value = item.category || 'Materials';
+            statusSelect.value = item.status || 'funded';
+            remarksInput.value = item.remarks || '';
 
-                if (typeof populateModalCustomFields === 'function') {
-                    populateModalCustomFields(modal, item.custom_fields);
-                }
-                openModal('modalEditCheck');
-            } catch (err) {
-                console.error('Failed to parse check data:', err);
-                alert('Error opening check editor.');
+            if (typeof populateModalCustomFields === 'function') {
+                populateModalCustomFields(modal, item.custom_fields);
             }
-        });
+            openModal('modalEditCheck');
+        } catch (err) {
+            console.error('Failed to parse check data:', err);
+            showFlashBanner('danger', 'Error opening check editor.');
+        }
     });
 
     form.addEventListener('submit', async (e) => {
         e.preventDefault();
         const submitBtn = form.querySelector('button[type="submit"]');
+        const origBtnHtml = submitBtn ? submitBtn.innerHTML : '';
         if (submitBtn) {
             submitBtn.disabled = true;
             submitBtn.innerHTML = '<span class="spinner"></span> Saving...';
@@ -933,21 +936,18 @@ function initEditCheckModal() {
 
             if (result.success) {
                 closeModal('modalEditCheck');
-                showToast('success', result.message);
-                setTimeout(() => window.location.reload(), 600);
+                await refreshWorkspaceInPlace();
+                showFlashBanner('success', result.message);
             } else {
-                alert(result.message || 'Failed to update check.');
-                if (submitBtn) {
-                    submitBtn.disabled = false;
-                    submitBtn.innerHTML = 'Save Changes';
-                }
+                showModalAlert(modal, 'danger', result.message || 'Failed to update check.');
             }
         } catch (err) {
             console.error(err);
-            alert('Connection error occurred while updating check.');
+            showModalAlert(modal, 'danger', 'Connection error occurred while updating check.');
+        } finally {
             if (submitBtn) {
                 submitBtn.disabled = false;
-                submitBtn.innerHTML = 'Save Changes';
+                submitBtn.innerHTML = origBtnHtml;
             }
         }
     });
@@ -972,38 +972,39 @@ function initEditCashRequestModal() {
     const statusSelect   = document.getElementById('editCashStatus');
     const purposeInput   = document.getElementById('editCashPurpose');
 
-    document.querySelectorAll('.btn-edit-cash-request').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-            e.preventDefault();
-            const dataStr = btn.getAttribute('data-cash');
-            if (!dataStr) return;
+    document.addEventListener('click', (e) => {
+        const btn = e.target.closest('.btn-edit-cash-request');
+        if (!btn) return;
+        e.preventDefault();
+        const dataStr = btn.getAttribute('data-cash');
+        if (!dataStr) return;
 
-            try {
-                const item = JSON.parse(dataStr);
-                idInput.value = item.id || '';
-                voucherInput.value = item.voucher_no || '';
-                dateInput.value = item.request_date || '';
-                reqInput.value = item.requested_by || '';
-                deptInput.value = item.department_or_project || '';
-                districtSelect.value = item.project_district || '';
-                amountInput.value = item.amount || '';
-                statusSelect.value = item.status || 'approved';
-                purposeInput.value = item.purpose || '';
+        try {
+            const item = JSON.parse(dataStr);
+            idInput.value = item.id || '';
+            voucherInput.value = item.voucher_no || '';
+            dateInput.value = item.request_date || '';
+            reqInput.value = item.requested_by || '';
+            deptInput.value = item.department_or_project || '';
+            districtSelect.value = item.project_district || '';
+            amountInput.value = item.amount || '';
+            statusSelect.value = item.status || 'approved';
+            purposeInput.value = item.purpose || '';
 
-                if (typeof populateModalCustomFields === 'function') {
-                    populateModalCustomFields(modal, item.custom_fields);
-                }
-                openModal('modalEditCashRequest');
-            } catch (err) {
-                console.error('Failed to parse cash request data:', err);
-                alert('Error opening cash expense editor.');
+            if (typeof populateModalCustomFields === 'function') {
+                populateModalCustomFields(modal, item.custom_fields);
             }
-        });
+            openModal('modalEditCashRequest');
+        } catch (err) {
+            console.error('Failed to parse cash request data:', err);
+            showFlashBanner('danger', 'Error opening cash expense editor.');
+        }
     });
 
     form.addEventListener('submit', async (e) => {
         e.preventDefault();
         const submitBtn = form.querySelector('button[type="submit"]');
+        const origBtnHtml = submitBtn ? submitBtn.innerHTML : '';
         if (submitBtn) {
             submitBtn.disabled = true;
             submitBtn.innerHTML = '<span class="spinner"></span> Saving...';
@@ -1022,21 +1023,18 @@ function initEditCashRequestModal() {
 
             if (result.success) {
                 closeModal('modalEditCashRequest');
-                showToast('success', result.message);
-                setTimeout(() => window.location.reload(), 600);
+                await refreshWorkspaceInPlace();
+                showFlashBanner('success', result.message);
             } else {
-                alert(result.message || 'Failed to update cash expense.');
-                if (submitBtn) {
-                    submitBtn.disabled = false;
-                    submitBtn.innerHTML = 'Save Changes';
-                }
+                showModalAlert(modal, 'danger', result.message || 'Failed to update cash expense.');
             }
         } catch (err) {
             console.error(err);
-            alert('Connection error occurred while updating cash expense.');
+            showModalAlert(modal, 'danger', 'Connection error occurred while updating cash expense.');
+        } finally {
             if (submitBtn) {
                 submitBtn.disabled = false;
-                submitBtn.innerHTML = 'Save Changes';
+                submitBtn.innerHTML = origBtnHtml;
             }
         }
     });
@@ -1045,6 +1043,7 @@ function initEditCashRequestModal() {
 
 
 async function executeFundAjax(checkId, chequeDate, btn) {
+    const origBtnHtml = btn ? btn.innerHTML : 'Fund';
     if (btn) {
         btn.disabled = true;
         btn.innerHTML = 'Funding...';
@@ -1066,146 +1065,151 @@ async function executeFundAjax(checkId, chequeDate, btn) {
         });
         const result = await response.json();
         if (result.success) {
-            showToast('success', result.message);
-            setTimeout(() => window.location.reload(), 800);
+            await refreshWorkspaceInPlace();
+            showFlashBanner('success', result.message);
         } else {
-            alert(result.message || 'Action failed.');
+            showFlashBanner('danger', result.message || 'Action failed.');
             if (btn) {
                 btn.disabled = false;
-                btn.innerHTML = 'Fund';
+                btn.innerHTML = origBtnHtml;
             }
         }
     } catch (err) {
         console.error(err);
-        alert('Network error.');
+        showFlashBanner('danger', 'Network error.');
         if (btn) {
             btn.disabled = false;
-            btn.innerHTML = 'Fund';
+            btn.innerHTML = origBtnHtml;
         }
     }
 }
 
 // ==========================================
-// 1-CLICK ACTIONS (APPROVE CASH, ETC)
+// 1-CLICK ACTIONS (APPROVE CASH, ETC - Event Delegated)
 // ==========================================
 function initAjaxButtons() {
+    if (window._ajaxBtnsBound) return;
+    window._ajaxBtnsBound = true;
+
     // 1-Click Approve Cash Request
-    document.querySelectorAll('.btn-ajax-approve-cash').forEach(btn => {
-        btn.addEventListener('click', async (e) => {
-            e.preventDefault();
-            const reqId = btn.getAttribute('data-request-id');
-            const voucher = btn.getAttribute('data-voucher');
+    document.addEventListener('click', async (e) => {
+        const btn = e.target.closest('.btn-ajax-approve-cash');
+        if (!btn) return;
+        e.preventDefault();
+        const reqId = btn.getAttribute('data-request-id');
+        const voucher = btn.getAttribute('data-voucher');
 
-            if (!confirm(`Approve cash release for Voucher ${voucher}?`)) {
-                return;
-            }
+        if (!confirm(`Approve cash release for Voucher ${voucher}?`)) {
+            return;
+        }
 
-            btn.disabled = true;
-            btn.innerHTML = 'Approving...';
+        const origBtnHtml = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = 'Approving...';
 
-            try {
-                const response = await fetch('api/actions.php', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/x-www-form-urlencoded',
-                        'X-Requested-With': 'XMLHttpRequest'
-                    },
-                    body: new URLSearchParams({
-                        action: 'approve_cash_request',
-                        request_id: reqId,
-                        ajax: '1'
-                    })
-                });
+        try {
+            const response = await fetch('api/actions.php', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'X-Requested-With': 'XMLHttpRequest'
+                },
+                body: new URLSearchParams({
+                    action: 'approve_cash_request',
+                    request_id: reqId,
+                    ajax: '1'
+                })
+            });
 
-                const result = await response.json();
-                if (result.success) {
-                    showToast('success', result.message);
-                    setTimeout(() => window.location.reload(), 800);
-                } else {
-                    alert(result.message || 'Approval failed.');
-                    btn.disabled = false;
-                    btn.innerHTML = 'Approve & Fund';
-                }
-            } catch (err) {
-                console.error(err);
-                alert('Connection error occurred.');
+            const result = await response.json();
+            if (result.success) {
+                await refreshWorkspaceInPlace();
+                showFlashBanner('success', result.message);
+            } else {
+                showFlashBanner('danger', result.message || 'Approval failed.');
                 btn.disabled = false;
-                btn.innerHTML = 'Approve & Fund';
+                btn.innerHTML = origBtnHtml;
             }
-        });
+        } catch (err) {
+            console.error(err);
+            showFlashBanner('danger', 'Connection error occurred.');
+            btn.disabled = false;
+            btn.innerHTML = origBtnHtml;
+        }
     });
 
     // Check Priority Quick Selector
-    document.querySelectorAll('.check-priority-select').forEach(select => {
-        select.addEventListener('change', async () => {
-            const checkId = select.getAttribute('data-check-id');
-            const newPriority = select.value;
+    document.addEventListener('change', async (e) => {
+        const select = e.target.closest('.check-priority-select');
+        if (!select) return;
+        const checkId = select.getAttribute('data-check-id');
+        const newPriority = select.value;
 
-            try {
-                const response = await fetch('api/actions.php', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/x-www-form-urlencoded',
-                        'X-Requested-With': 'XMLHttpRequest'
-                    },
-                    body: new URLSearchParams({
-                        action: 'update_check_priority',
-                        check_id: checkId,
-                        priority_status: newPriority,
-                        ajax: '1'
-                    })
-                });
-                const result = await response.json();
-                if (result.success) {
-                    showToast('success', result.message);
-                } else {
-                    alert(result.message || 'Failed to update priority.');
-                }
-            } catch (err) {
-                console.error(err);
+        try {
+            const response = await fetch('api/actions.php', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'X-Requested-With': 'XMLHttpRequest'
+                },
+                body: new URLSearchParams({
+                    action: 'update_check_priority',
+                    check_id: checkId,
+                    priority_status: newPriority,
+                    ajax: '1'
+                })
+            });
+            const result = await response.json();
+            if (result.success) {
+                showFlashBanner('success', result.message);
+            } else {
+                showFlashBanner('danger', result.message || 'Failed to update priority.');
             }
-        });
+        } catch (err) {
+            console.error(err);
+        }
     });
 
     // Quick AJAX Review Voucher Button
-    document.querySelectorAll('.form-review-voucher').forEach(form => {
-        form.addEventListener('submit', async (e) => {
-            e.preventDefault();
-            const btn = form.querySelector('.btn-review-voucher');
-            if (btn) {
-                btn.disabled = true;
-                btn.innerHTML = 'Reviewing...';
-            }
+    document.addEventListener('submit', async (e) => {
+        const form = e.target.closest('.form-review-voucher');
+        if (!form) return;
+        e.preventDefault();
+        const btn = form.querySelector('.btn-review-voucher');
+        const origBtnHtml = btn ? btn.innerHTML : 'Review';
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = 'Reviewing...';
+        }
 
-            const formData = new FormData(form);
-            formData.append('ajax', '1');
+        const formData = new FormData(form);
+        formData.append('ajax', '1');
 
-            try {
-                const response = await fetch('api/actions.php', {
-                    method: 'POST',
-                    headers: { 'X-Requested-With': 'XMLHttpRequest' },
-                    body: new URLSearchParams(formData)
-                });
-                const result = await response.json();
-                if (result.success) {
-                    showToast('success', result.message);
-                    setTimeout(() => window.location.reload(), 600);
-                } else {
-                    alert(result.message || 'Failed to review voucher.');
-                    if (btn) {
-                        btn.disabled = false;
-                        btn.innerHTML = 'Review';
-                    }
-                }
-            } catch (err) {
-                console.error(err);
-                alert('Connection error occurred.');
+        try {
+            const response = await fetch('api/actions.php', {
+                method: 'POST',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                body: new URLSearchParams(formData)
+            });
+            const result = await response.json();
+            if (result.success) {
+                await refreshWorkspaceInPlace();
+                showFlashBanner('success', result.message);
+            } else {
+                showFlashBanner('danger', result.message || 'Failed to review voucher.');
                 if (btn) {
                     btn.disabled = false;
-                    btn.innerHTML = 'Review';
+                    btn.innerHTML = origBtnHtml;
                 }
             }
-        });
+        } catch (err) {
+            console.error(err);
+            showFlashBanner('danger', 'Connection error occurred.');
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = origBtnHtml;
+            }
+        }
     });
 }
 
@@ -1411,6 +1415,559 @@ function initReportColumnToggles() {
     }
 }
 
+
+// ==========================================
+// FLASH ALERT AUTO-DISMISS (5 SECONDS) & BANNER HELPERS
+// ==========================================
+let _flashDismissTimer = null;
+
+function scheduleFlashAutoDismiss(alertEl, delayMs = 5000) {
+    if (!alertEl) return;
+    if (_flashDismissTimer) {
+        clearTimeout(_flashDismissTimer);
+    }
+    _flashDismissTimer = setTimeout(() => {
+        if (!document.body.contains(alertEl)) return;
+        alertEl.style.transition = 'opacity 0.4s ease, transform 0.4s ease';
+        alertEl.style.opacity = '0';
+        alertEl.style.transform = 'translateY(-6px)';
+        setTimeout(() => {
+            if (alertEl.parentNode) {
+                alertEl.remove();
+            }
+        }, 400);
+    }, delayMs);
+}
+
+function initFlashAutoDismiss() {
+    const flashAlert = document.getElementById('flashAlert');
+    if (flashAlert) {
+        scheduleFlashAutoDismiss(flashAlert, 5000);
+    }
+}
+
+function showFlashBanner(type, message) {
+    const main = document.querySelector('main.main-wrapper');
+    if (!main) {
+        showToast(type, message);
+        return;
+    }
+
+    const existing = document.getElementById('flashAlert');
+    if (existing) existing.remove();
+
+    const alertEl = document.createElement('div');
+    alertEl.className = `alert alert-${type}`;
+    alertEl.id = 'flashAlert';
+
+    const msgSpan = document.createElement('span');
+    msgSpan.textContent = message;
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.style.cssText = 'background:none; border:none; color:inherit; cursor:pointer; font-weight:600;';
+    closeBtn.innerHTML = '&times;';
+    closeBtn.addEventListener('click', () => alertEl.remove());
+
+    alertEl.appendChild(msgSpan);
+    alertEl.appendChild(closeBtn);
+    main.insertBefore(alertEl, main.firstChild);
+
+    scheduleFlashAutoDismiss(alertEl, 5000);
+}
+
+function showModalAlert(modalEl, type, message) {
+    if (!modalEl) {
+        showFlashBanner(type, message);
+        return;
+    }
+    const body = modalEl.querySelector('.modal-body');
+    if (!body) {
+        showFlashBanner(type, message);
+        return;
+    }
+
+    const existing = body.querySelector('.modal-inline-alert');
+    if (existing) existing.remove();
+
+    const alertEl = document.createElement('div');
+    alertEl.className = `alert alert-${type} modal-inline-alert`;
+    alertEl.style.marginBottom = '0.9rem';
+
+    const msgSpan = document.createElement('span');
+    msgSpan.textContent = message;
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.style.cssText = 'background:none; border:none; color:inherit; cursor:pointer; font-weight:600;';
+    closeBtn.innerHTML = '&times;';
+    closeBtn.addEventListener('click', () => alertEl.remove());
+
+    alertEl.appendChild(msgSpan);
+    alertEl.appendChild(closeBtn);
+    body.insertBefore(alertEl, body.firstChild);
+
+    setTimeout(() => {
+        if (!document.body.contains(alertEl)) return;
+        alertEl.style.transition = 'opacity 0.4s ease';
+        alertEl.style.opacity = '0';
+        setTimeout(() => {
+            if (alertEl.parentNode) alertEl.remove();
+        }, 400);
+    }, 5000);
+}
+
+// ==========================================
+// IN-PLACE WORKSPACE REFRESH (NO PAGE RELOAD / NO REDIRECT HOME)
+// ==========================================
+function reinitDynamicUI() {
+    initCheckSelection();
+    initTableSearch();
+    initCashTableFilteredTotal();
+    initReportColumnToggles();
+}
+
+async function refreshWorkspaceInPlace() {
+    const main = document.querySelector('main.main-wrapper');
+    if (!main) return;
+
+    // 1. Capture current UI state (scroll, active tab, CMS sub-tab, filter pills, search inputs)
+    const scrollX = window.scrollX;
+    const scrollY = window.scrollY;
+    const activeTabBtn = document.querySelector('.tab-btn.active[data-tab]');
+    const activeTabId = activeTabBtn ? activeTabBtn.getAttribute('data-tab') : null;
+    const activeCmsBtn = document.querySelector('.cms-sub-tab.active[data-cms-target]');
+    const activeCmsTarget = activeCmsBtn ? activeCmsBtn.getAttribute('data-cms-target') : null;
+    const activeDdPill = document.querySelector('.filter-dd-cat.btn-primary[data-cat]');
+    const activeDdCat = activeDdPill ? activeDdPill.getAttribute('data-cat') : null;
+    const activeCfPill = document.querySelector('.filter-cf-mod.btn-primary[data-mod]');
+    const activeCfMod = activeCfPill ? activeCfPill.getAttribute('data-mod') : null;
+
+    const searchState = {};
+    document.querySelectorAll('[data-table-search]').forEach(inp => {
+        const key = inp.getAttribute('data-table-search');
+        if (key && inp.value) {
+            searchState[key] = inp.value;
+        }
+    });
+
+    try {
+        const res = await fetch(window.location.href, {
+            method: 'GET',
+            credentials: 'same-origin',
+            cache: 'no-store',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        });
+        if (!res.ok) return;
+
+        const html = await res.text();
+        const parser = new DOMParser();
+        const doc = parser.parseFromString(html, 'text/html');
+        const newMain = doc.querySelector('main.main-wrapper');
+        if (!newMain) return;
+
+        // Remove inline scripts and any server-rendered flashAlert inside newMain before swapping
+        newMain.querySelectorAll('script, #flashAlert').forEach(el => el.remove());
+
+        // Preserve any active flash banner currently displayed
+        const existingFlash = document.getElementById('flashAlert');
+
+        main.innerHTML = newMain.innerHTML;
+        if (existingFlash) {
+            main.insertBefore(existingFlash, main.firstChild);
+        }
+
+        // Sync dynamic chrome (document title, sidebar brand/nav/user, topbar app name, next voucher #)
+        if (doc.title) document.title = doc.title;
+
+        const syncSelectors = [
+            '.sidebar-title',
+            '.breadcrumb-app',
+            '.sidebar-nav',
+            '.sidebar-footer'
+        ];
+        syncSelectors.forEach(sel => {
+            const curEl = document.querySelector(sel);
+            const freshEl = doc.querySelector(sel);
+            if (curEl && freshEl) {
+                curEl.innerHTML = freshEl.innerHTML;
+            }
+        });
+
+        const freshVoucherInput = doc.getElementById('checkVoucherNumber');
+        const curVoucherInput = document.getElementById('checkVoucherNumber');
+        if (freshVoucherInput && curVoucherInput) {
+            curVoucherInput.value = freshVoucherInput.value;
+            curVoucherInput.defaultValue = freshVoucherInput.value;
+        }
+
+        // Re-bind dynamic listeners on refreshed elements inside <main>
+        reinitDynamicUI();
+
+        // Restore active tab, CMS sub-tab, filter pills, and search queries seamlessly
+        if (activeTabId) {
+            const tabBtn = document.querySelector(`.tab-btn[data-tab="${activeTabId}"]`);
+            if (tabBtn && !tabBtn.classList.contains('active')) {
+                tabBtn.click();
+            }
+        }
+        if (activeCmsTarget) {
+            const cmsBtn = document.querySelector(`.cms-sub-tab[data-cms-target="${activeCmsTarget}"]`);
+            if (cmsBtn && !cmsBtn.classList.contains('active')) {
+                cmsBtn.click();
+            }
+        }
+        if (activeDdCat && activeDdCat !== 'all') {
+            const ddBtn = document.querySelector(`.filter-dd-cat[data-cat="${activeDdCat}"]`);
+            if (ddBtn) ddBtn.click();
+        }
+        if (activeCfMod && activeCfMod !== 'all') {
+            const cfBtn = document.querySelector(`.filter-cf-mod[data-mod="${activeCfMod}"]`);
+            if (cfBtn) cfBtn.click();
+        }
+        Object.entries(searchState).forEach(([sel, val]) => {
+            const inp = document.querySelector(`[data-table-search="${sel}"]`);
+            if (inp) {
+                inp.value = val;
+                inp.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+        });
+
+        // Restore scroll position so page stays exactly where the user was
+        window.scrollTo(scrollX, scrollY);
+    } catch (err) {
+        console.error('In-place workspace refresh failed:', err);
+    }
+}
+
+// ==========================================
+// UNIVERSAL SEAMLESS AJAX FORMS (NO PAGE RELOAD)
+// ==========================================
+function initAjaxForms() {
+    if (window._ajaxFormsBound) return;
+    window._ajaxFormsBound = true;
+
+    const dedicatedFormIds = new Set([
+        'formFundCheck',
+        'formEditCheckDate',
+        'formEditCollection',
+        'formEditCheck',
+        'formEditCashRequest'
+    ]);
+
+    document.addEventListener('submit', async (e) => {
+        if (e.defaultPrevented) return;
+
+        const form = e.target;
+        if (!form || form.tagName !== 'FORM') return;
+
+        const actionAttr = form.getAttribute('action') || '';
+        if (!actionAttr.includes('api/actions.php')) return;
+
+        // Skip forms already handled by dedicated controllers
+        if (dedicatedFormIds.has(form.id) || form.classList.contains('form-review-voucher')) return;
+
+        // Allow login/logout to navigate normally
+        const actionInput = form.querySelector('input[name="action"]');
+        const actionVal = actionInput ? actionInput.value : '';
+        if (actionVal === 'login' || actionVal === 'logout') return;
+
+        e.preventDefault();
+
+        const modalEl = form.closest('.modal-overlay');
+        const submitBtn = e.submitter || form.querySelector('button[type="submit"]');
+        const origBtnHtml = submitBtn ? submitBtn.innerHTML : '';
+
+        if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = 'Saving...';
+        }
+
+        const formData = new FormData(form);
+        formData.append('ajax', '1');
+
+        try {
+            const response = await fetch(actionAttr, {
+                method: 'POST',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                body: new URLSearchParams(formData)
+            });
+            const result = await response.json();
+
+            if (result.success) {
+                if (modalEl) {
+                    closeModal(modalEl.id);
+                    form.reset();
+                }
+                await refreshWorkspaceInPlace();
+                showFlashBanner('success', result.message || 'Changes saved successfully.');
+            } else {
+                if (modalEl) {
+                    showModalAlert(modalEl, 'danger', result.message || 'Action failed.');
+                } else {
+                    showFlashBanner('danger', result.message || 'Action failed.');
+                }
+            }
+        } catch (err) {
+            console.error(err);
+            if (modalEl) {
+                showModalAlert(modalEl, 'danger', 'Connection error occurred. Please try again.');
+            } else {
+                showFlashBanner('danger', 'Connection error occurred. Please try again.');
+            }
+        } finally {
+            if (submitBtn && document.body.contains(submitBtn)) {
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = origBtnHtml;
+            }
+        }
+    });
+}
+
+// ==========================================
+// EXCEL-STYLE CLICK-TO-EDIT CELLS
+// ==========================================
+function initExcelInlineEditing() {
+    if (window._excelInlineBound) return;
+    window._excelInlineBound = true;
+
+    function getVisibleEditableCells(container) {
+        const root = container || document;
+        return Array.from(root.querySelectorAll('[data-inline-edit="1"]')).filter(el => {
+            return el.offsetParent !== null && !el.closest('.col-hidden');
+        });
+    }
+
+    function openInlineEditor(el) {
+        if (!el || el.dataset.editing === '1') return;
+
+        const moduleName = el.getAttribute('data-module');
+        const recordId   = el.getAttribute('data-id');
+        const field      = el.getAttribute('data-field');
+        const type       = el.getAttribute('data-type') || 'text';
+        const optionsKey = el.getAttribute('data-options') || '';
+        const choicesStr = el.getAttribute('data-choices') || '';
+        const originalVal = el.getAttribute('data-value') ?? '';
+        const originalHtml = el.innerHTML;
+
+        if (!moduleName || !recordId || !field) return;
+
+        el.dataset.editing = '1';
+        el.classList.add('inline-editing');
+
+        let editor;
+        if (type === 'select') {
+            editor = document.createElement('select');
+            editor.className = 'inline-cell-editor';
+
+            let opts = [];
+            if (optionsKey && window.AARCON_INLINE_OPTIONS && Array.isArray(window.AARCON_INLINE_OPTIONS[optionsKey])) {
+                opts = window.AARCON_INLINE_OPTIONS[optionsKey].slice();
+            } else if (choicesStr) {
+                opts = [{ value: '', label: '-- Select --' }].concat(
+                    choicesStr.split(',').map(s => s.trim()).filter(Boolean).map(s => ({ value: s, label: s }))
+                );
+            }
+
+            const hasCurrent = opts.some(o => String(o.value) === String(originalVal));
+            if (originalVal !== '' && !hasCurrent) {
+                opts.unshift({ value: originalVal, label: originalVal });
+            }
+
+            opts.forEach(o => {
+                const optEl = document.createElement('option');
+                optEl.value = o.value;
+                optEl.textContent = o.label;
+                if (String(o.value) === String(originalVal)) {
+                    optEl.selected = true;
+                }
+                editor.appendChild(optEl);
+            });
+        } else {
+            editor = document.createElement('input');
+            editor.type = (type === 'number' || type === 'date') ? type : 'text';
+            editor.className = 'inline-cell-editor';
+            if (type === 'number') {
+                editor.step = '0.01';
+            }
+            editor.value = originalVal;
+        }
+
+        el.innerHTML = '';
+        el.appendChild(editor);
+        editor.focus();
+        if (editor.tagName === 'INPUT' && (editor.type === 'text' || editor.type === 'number')) {
+            try { editor.select(); } catch (err) {}
+        }
+
+        let finished = false;
+
+        function cancelEdit() {
+            if (finished) return;
+            finished = true;
+            delete el.dataset.editing;
+            el.classList.remove('inline-editing', 'inline-saving');
+            el.innerHTML = originalHtml;
+        }
+
+        async function commitEdit(moveDir = 0) {
+            if (finished) return;
+            finished = true;
+
+            const newVal = String(editor.value ?? '').trim();
+            const oldTrimmed = String(originalVal ?? '').trim();
+
+            // Locate next/prev target cell coordinates before DOM refresh if Tab navigation requested
+            let nextCellSelector = null;
+            if (moveDir !== 0) {
+                const table = el.closest('table');
+                const cells = getVisibleEditableCells(table);
+                const idx = cells.indexOf(el);
+                const targetCell = (idx >= 0) ? cells[idx + moveDir] : null;
+                if (targetCell) {
+                    nextCellSelector = {
+                        tableId: table && table.id ? table.id : null,
+                        module: targetCell.getAttribute('data-module'),
+                        id: targetCell.getAttribute('data-id'),
+                        field: targetCell.getAttribute('data-field')
+                    };
+                }
+            }
+
+            // If unchanged, just restore without making an API call
+            if (newVal === oldTrimmed) {
+                delete el.dataset.editing;
+                el.classList.remove('inline-editing');
+                el.innerHTML = originalHtml;
+                if (nextCellSelector) {
+                    const scope = nextCellSelector.tableId ? document.getElementById(nextCellSelector.tableId) : document;
+                    const nextEl = scope && scope.querySelector(
+                        `[data-inline-edit="1"][data-module="${nextCellSelector.module}"][data-id="${nextCellSelector.id}"][data-field="${nextCellSelector.field}"]`
+                    );
+                    if (nextEl) openInlineEditor(nextEl);
+                }
+                return;
+            }
+
+            el.classList.add('inline-saving');
+            editor.disabled = true;
+
+            try {
+                const response = await fetch('api/actions.php', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                        'X-Requested-With': 'XMLHttpRequest'
+                    },
+                    body: new URLSearchParams({
+                        action: 'inline_update_cell',
+                        module: moduleName,
+                        record_id: recordId,
+                        field: field,
+                        value: newVal,
+                        ajax: '1'
+                    })
+                });
+                const result = await response.json();
+
+                if (result.success) {
+                    await refreshWorkspaceInPlace();
+                    showFlashBanner('success', result.message || 'Cell updated.');
+
+                    // Briefly highlight the updated cell
+                    const updatedEl = document.querySelector(
+                        `[data-inline-edit="1"][data-module="${moduleName}"][data-id="${recordId}"][data-field="${field}"]`
+                    );
+                    if (updatedEl) {
+                        updatedEl.classList.add('inline-saved-flash');
+                        setTimeout(() => updatedEl.classList.remove('inline-saved-flash'), 1200);
+                    }
+
+                    // If user pressed Tab / Shift+Tab, move straight to the next editable cell
+                    if (nextCellSelector) {
+                        const scope = nextCellSelector.tableId ? document.getElementById(nextCellSelector.tableId) : document;
+                        const nextEl = scope && scope.querySelector(
+                            `[data-inline-edit="1"][data-module="${nextCellSelector.module}"][data-id="${nextCellSelector.id}"][data-field="${nextCellSelector.field}"]`
+                        );
+                        if (nextEl) openInlineEditor(nextEl);
+                    }
+                } else {
+                    delete el.dataset.editing;
+                    el.classList.remove('inline-editing', 'inline-saving');
+                    el.innerHTML = originalHtml;
+                    showFlashBanner('danger', result.message || 'Failed to update cell.');
+                }
+            } catch (err) {
+                console.error(err);
+                delete el.dataset.editing;
+                el.classList.remove('inline-editing', 'inline-saving');
+                el.innerHTML = originalHtml;
+                showFlashBanner('danger', 'Connection error while saving cell.');
+            }
+        }
+
+        if (type === 'select') {
+            editor.addEventListener('change', () => commitEdit(0));
+            editor.addEventListener('blur', () => cancelEdit());
+            editor.addEventListener('keydown', (ev) => {
+                if (ev.key === 'Escape') {
+                    ev.preventDefault();
+                    cancelEdit();
+                } else if (ev.key === 'Tab') {
+                    ev.preventDefault();
+                    commitEdit(ev.shiftKey ? -1 : 1);
+                }
+            });
+        } else {
+            editor.addEventListener('keydown', (ev) => {
+                if (ev.key === 'Enter') {
+                    ev.preventDefault();
+                    commitEdit(0);
+                } else if (ev.key === 'Escape') {
+                    ev.preventDefault();
+                    cancelEdit();
+                } else if (ev.key === 'Tab') {
+                    ev.preventDefault();
+                    commitEdit(ev.shiftKey ? -1 : 1);
+                }
+            });
+            editor.addEventListener('blur', () => commitEdit(0));
+        }
+    }
+
+    document.addEventListener('click', (e) => {
+        // Ignore clicks on interactive controls already inside a cell (buttons, links, inputs, selects)
+        if (e.target.closest('button, a, input, select, textarea, form')) return;
+
+        const editable = e.target.closest('[data-inline-edit="1"]');
+        if (!editable) return;
+        if (editable.dataset.editing === '1') return;
+
+        e.stopPropagation();
+        openInlineEditor(editable);
+    });
+}
+
+// ==========================================
+// DEDICATED PRINT STATEMENT LAUNCHER
+// ==========================================
+function openPrintReport(reportType) {
+    const params = new URLSearchParams(window.location.search);
+    params.set('type', reportType);
+
+    // Ensure the currently active tab on tabbed pages is accurately forwarded
+    const activeTabBtn = document.querySelector('.tab-btn.active[data-tab]');
+    if (activeTabBtn && (reportType === 'checks' || reportType === 'cash_requests')) {
+        const rawTab = activeTabBtn.getAttribute('data-tab') || '';
+        const cleanTab = rawTab.replace(/^tab-/, '');
+        if (cleanTab) {
+            params.set('tab', cleanTab);
+        }
+    }
+
+    const url = 'print_report.php?' + params.toString();
+    window.open(url, '_blank');
+}
 
 // ==========================================
 // TOAST NOTIFICATIONS

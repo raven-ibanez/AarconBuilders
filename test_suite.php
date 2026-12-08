@@ -380,6 +380,29 @@ $colOverAmt  = 550000.0;
 assert_test($colValidAmt <= $colContract, "Valid collection (₱450,000) does not exceed contract (₱500,000)");
 assert_test($colOverAmt > $colContract, "Excess collection (₱550,000) exceeds contract (₱500,000) and is blocked");
 
+// --- 13. Testing Separate Finance Data Reset Password Protection ---
+echo "\n--- 13. Testing Separate Finance Data Reset Password Protection ---\n";
+$origResetHash = get_finance_reset_password_hash();
+$origIsDefault = is_default_finance_reset_password() ? '1' : '0';
+
+assert_test(!empty($origResetHash), "Finance reset confirmation password hash is initialized in system_settings");
+assert_test(!verify_finance_reset_password(''), "Empty password is rejected by verify_finance_reset_password()");
+assert_test(!verify_finance_reset_password('wrong-password-xyz'), "Wrong password is rejected by verify_finance_reset_password()");
+
+// Ensure the reset password is NOT the admin login password
+assert_test(!verify_finance_reset_password('admin123'), "Admin login password ('admin123') is rejected as Finance Reset Password");
+
+// Test updating the reset password to a custom separate value and verifying it
+$tempResetPass = 'CustomReset#2026!';
+assert_test(update_finance_reset_password($tempResetPass), "update_finance_reset_password() saves new hashed reset password");
+assert_test(verify_finance_reset_password($tempResetPass), "verify_finance_reset_password() accepts the new custom reset password");
+assert_test(!is_default_finance_reset_password(), "is_default_finance_reset_password() returns false after custom password is set");
+
+// Restore original reset password hash and flag cleanly
+set_system_setting('finance_reset_password_hash', $origResetHash);
+set_system_setting('finance_reset_password_is_default', $origIsDefault);
+assert_test(get_finance_reset_password_hash() === $origResetHash, "Original Finance Reset Password hash restored cleanly");
+
 echo "\n=======================================================\n";
 echo "TEST RESULTS: $passed PASSED, $failed FAILED\n";
 echo "=======================================================\n";

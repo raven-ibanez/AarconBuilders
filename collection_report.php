@@ -84,7 +84,7 @@ $periodLabel = (!empty($startDate) && !empty($endDate))
         <p class="page-subtitle">Statement period: <?= e($periodLabel) ?></p>
     </div>
     <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
-        <button class="btn btn-primary btn-sm" onclick="window.print();">Print Report (Short Bond Paper)</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="openPrintReport('collection_report');">Print Report (Short Bond Paper)</button>
         <a href="collections.php" class="btn btn-outline btn-sm">Collections Manager</a>
     </div>
 </div>
@@ -304,42 +304,42 @@ $periodLabel = (!empty($startDate) && !empty($endDate))
                                     }
                                 ?>
                                 <tr>
-                                    <td style="text-align: center; font-size: 0.78rem;" class="excel-mono">
-                                        <div><?= format_date($c['collection_date']) ?></div>
+                                    <td class="excel-mono" style="text-align: center; font-size: 0.78rem;">
+                                        <div class="inline-edit-pill" <?= inline_edit_attrs('collections', (int)$c['id'], 'collection_date', $c['collection_date'], 'date') ?>><?= format_date($c['collection_date']) ?></div>
                                         <?php if (!empty($c['expected_collection_date'])): ?>
-                                            <div style="font-size: 0.68rem; color: var(--text-muted);" title="Expected Date of Collection">
+                                            <div class="inline-edit-pill" style="font-size: 0.68rem; color: var(--text-muted);" title="Expected Date of Collection" <?= inline_edit_attrs('collections', (int)$c['id'], 'expected_collection_date', $c['expected_collection_date'], 'date') ?>>
                                                 Exp: <?= format_date($c['expected_collection_date']) ?>
                                             </div>
                                         <?php endif; ?>
                                     </td>
-                                    <td class="col-toggle-contractid">
+                                    <td class="col-toggle-contractid" <?= inline_edit_attrs('collections', (int)$c['id'], 'contract_id', $c['contract_id'] ?? '', 'text') ?>>
                                         <span class="voucher-code-badge"><?= e($c['contract_id'] ?? '') ?: '&mdash;' ?></span>
                                     </td>
-                                    <td>
+                                    <td <?= inline_edit_attrs('collections', (int)$c['id'], 'receipt_no', $c['receipt_no'], 'text') ?>>
                                         <span class="excel-mono" style="font-weight: 700; color: #0f172a;"><?= e($c['receipt_no']) ?></span>
                                     </td>
-                                    <td class="col-toggle-client" style="font-weight: 500; color: #0f172a;"><?= e($c['client_name']) ?></td>
-                                    <td style="font-weight: 600; color: #0f172a;"><?= e($c['project_name']) ?></td>
-                                    <td class="col-toggle-district">
+                                    <td class="col-toggle-client" style="font-weight: 500; color: #0f172a;" <?= inline_edit_attrs('collections', (int)$c['id'], 'client_name', $c['client_name'], 'text') ?>><?= e($c['client_name']) ?></td>
+                                    <td style="font-weight: 600; color: #0f172a;" <?= inline_edit_attrs('collections', (int)$c['id'], 'project_name', $c['project_name'], 'text') ?>><?= e($c['project_name']) ?></td>
+                                    <td class="col-toggle-district" <?= inline_edit_attrs('collections', (int)$c['id'], 'project_district', $c['project_district'] ?? '', 'select', 'districts') ?>>
                                         <span class="badge" style="background: rgba(0, 0, 0, 0.04); font-size: 0.68rem;"><?= e($c['project_district']) ?: 'General' ?></span>
                                     </td>
-                                    <td class="col-toggle-contract excel-num"><?= format_money($cContract) ?></td>
-                                    <td class="col-toggle-net excel-num" style="color: #0f172a; font-weight: 600;"><?= format_money($cNet) ?></td>
-                                    <td class="excel-num" style="color: #059669; font-weight: 700;"><?= format_money($c['amount']) ?></td>
-                                    <td class="col-toggle-deduction excel-num" style="color: #64748b;">
+                                    <td class="col-toggle-contract excel-num" <?= inline_edit_attrs('collections', (int)$c['id'], 'contract_amount', $cContract, 'number') ?>><?= format_money($cContract) ?></td>
+                                    <td class="col-toggle-net excel-num" style="color: #0f172a; font-weight: 600;" <?= inline_edit_attrs('collections', (int)$c['id'], 'net_amount', $cNet, 'number') ?>><?= format_money($cNet) ?></td>
+                                    <td class="excel-num" style="color: #059669; font-weight: 700;" <?= inline_edit_attrs('collections', (int)$c['id'], 'amount', $c['amount'], 'number') ?>><?= format_money($c['amount']) ?></td>
+                                    <td class="col-toggle-deduction excel-num" style="color: #64748b;" <?= inline_edit_attrs('collections', (int)$c['id'], 'deduction', $cDeduct, 'number') ?>>
                                         <?= $cDeduct > 0 ? format_money($cDeduct) : '&mdash;' ?>
                                     </td>
-                                    <td class="col-toggle-netcollections excel-num" style="color: #dc2626; font-weight: 700;">
+                                    <td class="col-toggle-netcollections excel-num" style="color: #dc2626; font-weight: 700;" <?= inline_edit_attrs('collections', (int)$c['id'], 'net_collections', $cNetCol, 'number') ?>>
                                         <?= format_money($cNetCol) ?>
                                     </td>
                                     <td class="col-toggle-balance excel-num" style="color: #d97706; font-weight: 600;"><?= format_money($cBal) ?></td>
-                                    <td class="col-toggle-method">
+                                    <td class="col-toggle-method" <?= inline_edit_attrs('collections', (int)$c['id'], 'payment_method', $c['payment_method'], 'select', 'payment_methods') ?>>
                                         <span style="font-size: 0.78rem;"><?= e($c['payment_method']) ?></span>
                                         <?php if (!empty($c['reference_no'])): ?>
                                             <span class="excel-mono" style="color: var(--text-muted); font-size: 0.7rem; margin-left: 4px;">(#<?= e($c['reference_no']) ?>)</span>
                                         <?php endif; ?>
                                     </td>
-                                    <td style="text-align: center;">
+                                    <td style="text-align: center;" <?= inline_edit_attrs('collections', (int)$c['id'], 'status', $c['status'], 'select', 'collection_status') ?>>
                                         <span class="badge badge-collected" style="font-size: 0.7rem;">Collected</span>
                                     </td>
                                 </tr>

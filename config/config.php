@@ -16,6 +16,7 @@ define('APP_NAME', 'Aarcon Builders');
 define('APP_TAGLINE', 'Cash, PDC Check & Disbursement Management');
 define('CURRENCY_SYMBOL', '₱');
 define('DEFAULT_APPROVER', 'Engr. Boss / General Manager');
+define('DEFAULT_FINANCE_RESET_PASSWORD', 'AarconReset2026');
 
 // Database Configuration
 // Default is SQLite (Zero configuration needed, perfectly portable)
@@ -52,6 +53,17 @@ function get_app_name() {
         if (!empty($val)) return $val;
     }
     return APP_NAME;
+}
+
+/**
+ * Get dynamic default approver name / title from system settings
+ */
+function get_default_approver(): string {
+    if (function_exists('get_system_setting')) {
+        $val = get_system_setting('default_approver');
+        if (!empty($val)) return $val;
+    }
+    return DEFAULT_APPROVER;
 }
 
 /**
@@ -383,9 +395,28 @@ function render_custom_field_table_headers(string $module, string $extraStyles =
 }
 
 /**
+ * Build HTML data attributes for Excel-style click-to-edit table cells
+ */
+function inline_edit_attrs(string $module, int $id, string $field, $rawValue, string $type = 'text', string $optionsKey = '', string $choices = ''): string {
+    $attrs = 'data-inline-edit="1"'
+        . ' data-module="' . htmlspecialchars($module, ENT_QUOTES, 'UTF-8') . '"'
+        . ' data-id="' . $id . '"'
+        . ' data-field="' . htmlspecialchars($field, ENT_QUOTES, 'UTF-8') . '"'
+        . ' data-type="' . htmlspecialchars($type, ENT_QUOTES, 'UTF-8') . '"'
+        . ' data-value="' . htmlspecialchars((string)($rawValue ?? ''), ENT_QUOTES, 'UTF-8') . '"';
+    if ($optionsKey !== '') {
+        $attrs .= ' data-options="' . htmlspecialchars($optionsKey, ENT_QUOTES, 'UTF-8') . '"';
+    }
+    if ($choices !== '') {
+        $attrs .= ' data-choices="' . htmlspecialchars($choices, ENT_QUOTES, 'UTF-8') . '"';
+    }
+    return $attrs;
+}
+
+/**
  * Render dynamic custom field table data cells (td) for module data tables
  */
-function render_custom_field_table_cells(string $module, $customFieldsRaw, string $extraStyles = ''): string {
+function render_custom_field_table_cells(string $module, $customFieldsRaw, string $extraStyles = '', int $recordId = 0): string {
     $fields = get_custom_fields_for_module($module);
     if (empty($fields)) return '';
     if (is_string($customFieldsRaw)) {
@@ -399,9 +430,18 @@ function render_custom_field_table_cells(string $module, $customFieldsRaw, strin
     foreach ($fields as $f) {
         $key = $f['field_key'];
         $keyEsc = htmlspecialchars($key, ENT_QUOTES, 'UTF-8');
-        $val = isset($values[$key]) && $values[$key] !== '' && $values[$key] !== null ? (string)$values[$key] : '-';
-        $valEsc = htmlspecialchars($val, ENT_QUOTES, 'UTF-8');
-        $html .= '<td class="col-toggle-cf-' . $keyEsc . '" style="' . $extraStyles . '">' . $valEsc . '</td>';
+        $rawVal = isset($values[$key]) && $values[$key] !== null ? (string)$values[$key] : '';
+        $displayVal = $rawVal !== '' ? $rawVal : '-';
+        $valEsc = htmlspecialchars($displayVal, ENT_QUOTES, 'UTF-8');
+
+        $editAttrs = '';
+        if ($recordId > 0) {
+            $inputType = in_array($f['field_type'], ['text', 'number', 'date', 'select'], true) ? $f['field_type'] : 'text';
+            $choices = ($inputType === 'select') ? (string)($f['field_options'] ?? '') : '';
+            $editAttrs = ' ' . inline_edit_attrs($module, $recordId, 'cf:' . $key, $rawVal, $inputType, '', $choices);
+        }
+
+        $html .= '<td class="col-toggle-cf-' . $keyEsc . '" style="' . $extraStyles . '"' . $editAttrs . '>' . $valEsc . '</td>';
     }
     return $html;
 }

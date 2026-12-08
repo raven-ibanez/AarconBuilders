@@ -32,11 +32,6 @@ $redirectUrl = $_POST['redirect_url'] ?? $_SERVER['HTTP_REFERER'] ?? '../index.p
 
 function respond($success, $message, $data = [], $redirectUrl = null) {
     global $isAjax;
-    if ($success) {
-        set_flash('success', $message);
-    } else {
-        set_flash('danger', $message);
-    }
 
     if ($isAjax) {
         header('Content-Type: application/json');
@@ -46,6 +41,11 @@ function respond($success, $message, $data = [], $redirectUrl = null) {
         ], $data));
         exit;
     } else {
+        if ($success) {
+            set_flash('success', $message);
+        } else {
+            set_flash('danger', $message);
+        }
         header('Location: ' . ($redirectUrl ?: '../index.php'));
         exit;
     }
@@ -58,7 +58,8 @@ try {
         'batch_fund_checks', 'batch_unfund_checks', 'batch_delete_checks', 'batch_update_priority',
         'mark_voucher_reviewed', 'batch_review_vouchers', 'add_cash_request', 'approve_cash_request',
         'reject_cash_request', 'delete_cash_request', 'edit_cash_request', 'add_collection',
-        'edit_collection', 'delete_collection'
+        'edit_collection', 'delete_collection', 'update_collection_status', 'update_check_priority',
+        'review_voucher', 'cancel_check', 'inline_update_cell'
     ];
 
     if (is_admin() && in_array($action, $accountingActions)) {
@@ -179,7 +180,7 @@ try {
         case 'fund_check':
             $checkId    = intval($_POST['check_id'] ?? 0);
             $chequeDate = trim($_POST['cheque_date'] ?? $_POST['check_date'] ?? '');
-            $fundedBy   = trim($_POST['funded_by'] ?? DEFAULT_APPROVER);
+            $fundedBy   = trim($_POST['funded_by'] ?? '') ?: get_default_approver();
             $priority   = trim($_POST['priority_status'] ?? '');
 
             if ($checkId <= 0) {
@@ -328,7 +329,7 @@ try {
                 respond(false, 'No checks were selected for funding.', [], $redirectUrl);
             }
 
-            $fundedBy = trim($_POST['funded_by'] ?? DEFAULT_APPROVER);
+            $fundedBy = trim($_POST['funded_by'] ?? '') ?: get_default_approver();
             $placeholders = implode(',', array_fill(0, count($checkIds), '?'));
             
             $stmt = $db->prepare("UPDATE checks SET status = 'funded', funded_at = datetime('now'), funded_by = ? WHERE id IN ($placeholders) AND status = 'pending'");
@@ -390,7 +391,7 @@ try {
 
         case 'approve_cash_request':
             $requestId  = intval($_POST['request_id'] ?? 0);
-            $approvedBy = trim($_POST['approved_by'] ?? DEFAULT_APPROVER);
+            $approvedBy = trim($_POST['approved_by'] ?? '') ?: get_default_approver();
 
             if ($requestId <= 0) {
                 respond(false, 'Invalid cash request selected.', [], $redirectUrl);
@@ -425,7 +426,7 @@ try {
                 respond(false, 'No cash requests selected.', [], $redirectUrl);
             }
 
-            $approvedBy = trim($_POST['approved_by'] ?? DEFAULT_APPROVER);
+            $approvedBy = trim($_POST['approved_by'] ?? '') ?: get_default_approver();
             $placeholders = implode(',', array_fill(0, count($requestIds), '?'));
 
             $stmt = $db->prepare("UPDATE cash_requests SET status = 'approved', approved_at = datetime('now'), approved_by = ? WHERE id IN ($placeholders) AND status = 'pending'");
@@ -661,6 +662,232 @@ try {
             $stmt = $db->prepare('DELETE FROM collections WHERE id = ?');
             $stmt->execute([$collectionId]);
             respond(true, 'Collection entry removed.', [], $redirectUrl);
+            break;
+
+        // ==========================================
+        // EXCEL-STYLE INLINE SINGLE-CELL UPDATE
+        // ==========================================
+        case 'inline_update_cell':
+            if (!is_logged_in() || is_admin()) {
+                respond(false, 'Finance Officer authentication required.', [], $redirectUrl);
+            }
+
+            $module   = trim($_POST['module'] ?? '');
+            $recordId = intval($_POST['record_id'] ?? 0);
+            $field    = trim($_POST['field'] ?? '');
+            $rawValue = $_POST['value'] ?? '';
+            $value    = is_string($rawValue) ? trim($rawValue) : '';
+
+            if (!in_array($module, ['checks', 'cash_requests', 'collections'], true) || $recordId <= 0 || $field === '') {
+                respond(false, 'Invalid cell update request.', [], $redirectUrl);
+            }
+
+            // Fetch existing record
+            $stmt = $db->prepare("SELECT * FROM {$module} WHERE id = ?");
+            $stmt->execute([$recordId]);
+            $row = $stmt->fetch();
+            if (!$row) {
+                respond(false, 'Record not found.', [], $redirectUrl);
+            }
+
+            // Handle dynamic custom field updates (field = "cf:<field_key>")
+            if (strpos($field, 'cf:') === 0) {
+                $cfKey = preg_replace('/[^a-zA-Z0-9_-]/', '', substr($field, 3));
+                if ($cfKey === '') {
+                    respond(false, 'Invalid custom field key.', [], $redirectUrl);
+                }
+
+                // Verify field exists for this module and check required constraint
+                $cfStmt = $db->prepare("SELECT * FROM custom_fields WHERE module = ? AND field_key = ? LIMIT 1");
+                $cfStmt->execute([$module, $cfKey]);
+                $cfDef = $cfStmt->fetch();
+                if ($cfDef && !empty($cfDef['is_required']) && $value === '') {
+                    respond(false, "Field '{$cfDef['field_label']}' is required.", [], $redirectUrl);
+                }
+
+                $customFields = json_decode($row['custom_fields'] ?? '{}', true);
+                if (!is_array($customFields)) $customFields = [];
+                $customFields[$cfKey] = $value;
+                $newJson = json_encode($customFields, JSON_UNESCAPED_UNICODE);
+
+                $upd = $db->prepare("UPDATE {$module} SET custom_fields = ? WHERE id = ?");
+                $upd->execute([$newJson, $recordId]);
+
+                $label = $cfDef ? $cfDef['field_label'] : ucwords(str_replace(['_', '-'], ' ', $cfKey));
+                respond(true, "{$label} updated.", ['module' => $module, 'record_id' => $recordId, 'field' => $field, 'value' => $value], $redirectUrl);
+            }
+
+            // Module-specific field whitelist, validation & auto-computations
+            if ($module === 'checks') {
+                $allowed = [
+                    'voucher_number', 'check_number', 'bank_name', 'issue_date', 'check_date',
+                    'payee', 'project_name', 'project_district', 'category', 'priority_status',
+                    'amount', 'remarks', 'status'
+                ];
+                if (!in_array($field, $allowed, true)) {
+                    respond(false, 'This column cannot be edited inline.', [], $redirectUrl);
+                }
+
+                if ($field === 'check_number') {
+                    if ($value === '') respond(false, 'Check Number cannot be empty.', [], $redirectUrl);
+                    $digits = preg_replace('/\D/', '', $value);
+                    if (strlen($digits) > 12) {
+                        respond(false, 'Check Number cannot exceed 12 digits (currently ' . strlen($digits) . ' digits).', [], $redirectUrl);
+                    }
+                    $dup = $db->prepare('SELECT COUNT(*) FROM checks WHERE check_number = ? AND id != ?');
+                    $dup->execute([$value, $recordId]);
+                    if ((int)$dup->fetchColumn() > 0) {
+                        respond(false, "Check Number '{$value}' is already used by another check.", [], $redirectUrl);
+                    }
+                } elseif ($field === 'payee') {
+                    if ($value === '') respond(false, 'Payee / Supplier cannot be empty.', [], $redirectUrl);
+                } elseif ($field === 'bank_name') {
+                    if ($value === '') respond(false, 'Bank Name cannot be empty.', [], $redirectUrl);
+                } elseif ($field === 'issue_date') {
+                    if ($value === '') respond(false, 'Issue Date is required.', [], $redirectUrl);
+                } elseif ($field === 'amount') {
+                    $num = floatval(str_replace([',', '₱', '$', ' '], '', $value));
+                    if ($num <= 0) respond(false, 'Amount must be greater than zero.', [], $redirectUrl);
+                    $value = $num;
+                } elseif ($field === 'priority_status') {
+                    $validPriorities = array_keys(get_priority_statuses());
+                    if (!in_array($value, $validPriorities, true) && !in_array($value, ['Standard', 'Prioritized', 'Hold'], true)) {
+                        respond(false, 'Invalid priority status.', [], $redirectUrl);
+                    }
+                } elseif ($field === 'status') {
+                    if (!in_array($value, ['pending', 'funded', 'cleared', 'cancelled'], true)) {
+                        respond(false, 'Invalid check status.', [], $redirectUrl);
+                    }
+                }
+
+                // Recompute check_type when issue_date or check_date changes
+                if ($field === 'issue_date' || $field === 'check_date') {
+                    $newIssueDate = ($field === 'issue_date') ? $value : ($row['issue_date'] ?? '');
+                    $newCheckDate = ($field === 'check_date') ? ($value !== '' ? $value : null) : ($row['check_date'] ?? null);
+                    $newType = get_check_maturity_tag($newIssueDate, $newCheckDate);
+                    $upd = $db->prepare('UPDATE checks SET issue_date = ?, check_date = ?, check_type = ? WHERE id = ?');
+                    $upd->execute([$newIssueDate, $newCheckDate, $newType, $recordId]);
+                } elseif ($field === 'status' && $value === 'funded' && empty($row['funded_at'])) {
+                    $upd = $db->prepare('UPDATE checks SET status = ?, funded_at = datetime("now"), funded_by = COALESCE(funded_by, ?) WHERE id = ?');
+                    $upd->execute([$value, get_default_approver(), $recordId]);
+                } else {
+                    $upd = $db->prepare("UPDATE checks SET {$field} = ? WHERE id = ?");
+                    $upd->execute([$value, $recordId]);
+                }
+
+                $fieldLabel = ucwords(str_replace('_', ' ', $field));
+                respond(true, "Check #{$row['check_number']}: {$fieldLabel} updated.", ['module' => $module, 'record_id' => $recordId, 'field' => $field], $redirectUrl);
+            }
+
+            if ($module === 'cash_requests') {
+                $allowed = [
+                    'voucher_no', 'department_or_project', 'project_district',
+                    'amount', 'requested_by', 'purpose', 'request_date', 'status'
+                ];
+                if (!in_array($field, $allowed, true)) {
+                    respond(false, 'This column cannot be edited inline.', [], $redirectUrl);
+                }
+
+                if ($field === 'voucher_no') {
+                    if ($value === '') respond(false, 'Voucher Number cannot be empty.', [], $redirectUrl);
+                    $dup = $db->prepare('SELECT COUNT(*) FROM cash_requests WHERE voucher_no = ? AND id != ?');
+                    $dup->execute([$value, $recordId]);
+                    if ((int)$dup->fetchColumn() > 0) {
+                        respond(false, "Voucher '{$value}' already exists.", [], $redirectUrl);
+                    }
+                } elseif (in_array($field, ['department_or_project', 'requested_by', 'purpose', 'request_date'], true)) {
+                    if ($value === '') {
+                        respond(false, ucwords(str_replace('_', ' ', $field)) . ' cannot be empty.', [], $redirectUrl);
+                    }
+                } elseif ($field === 'amount') {
+                    $num = floatval(str_replace([',', '₱', '$', ' '], '', $value));
+                    if ($num <= 0) respond(false, 'Amount must be greater than zero.', [], $redirectUrl);
+                    $value = $num;
+                } elseif ($field === 'status') {
+                    if (!in_array($value, ['pending', 'approved', 'disbursed', 'rejected'], true)) {
+                        respond(false, 'Invalid cash request status.', [], $redirectUrl);
+                    }
+                }
+
+                if ($field === 'status' && in_array($value, ['approved', 'disbursed'], true) && empty($row['approved_at'])) {
+                    $upd = $db->prepare('UPDATE cash_requests SET status = ?, approved_at = datetime("now"), approved_by = COALESCE(approved_by, ?) WHERE id = ?');
+                    $upd->execute([$value, get_default_approver(), $recordId]);
+                } else {
+                    $upd = $db->prepare("UPDATE cash_requests SET {$field} = ? WHERE id = ?");
+                    $upd->execute([$value, $recordId]);
+                }
+
+                $fieldLabel = ucwords(str_replace('_', ' ', $field));
+                respond(true, "Cash Request {$row['voucher_no']}: {$fieldLabel} updated.", ['module' => $module, 'record_id' => $recordId, 'field' => $field], $redirectUrl);
+            }
+
+            if ($module === 'collections') {
+                $allowed = [
+                    'project_name', 'project_district', 'contract_id', 'receipt_no', 'client_name',
+                    'collection_date', 'expected_collection_date', 'contract_amount', 'net_amount',
+                    'amount', 'deduction', 'net_collections', 'billing_on_process',
+                    'notes', 'payment_method', 'status'
+                ];
+                if (!in_array($field, $allowed, true)) {
+                    respond(false, 'This column cannot be edited inline.', [], $redirectUrl);
+                }
+
+                $numericFields = ['contract_amount', 'net_amount', 'amount', 'deduction', 'net_collections', 'billing_on_process'];
+                if (in_array($field, $numericFields, true)) {
+                    $num = floatval(str_replace([',', '₱', '$', ' '], '', $value));
+                    if ($field === 'amount' && $num <= 0) {
+                        respond(false, 'Amount Collected must be greater than zero.', [], $redirectUrl);
+                    }
+                    if ($num < 0) {
+                        respond(false, 'Amount cannot be negative.', [], $redirectUrl);
+                    }
+                    $value = $num;
+                } elseif ($field === 'receipt_no') {
+                    if ($value === '') respond(false, 'Receipt / OR # cannot be empty.', [], $redirectUrl);
+                    $dup = $db->prepare('SELECT COUNT(*) FROM collections WHERE receipt_no = ? AND id != ?');
+                    $dup->execute([$value, $recordId]);
+                    if ((int)$dup->fetchColumn() > 0) {
+                        respond(false, "Receipt '{$value}' already exists.", [], $redirectUrl);
+                    }
+                } elseif (in_array($field, ['project_name', 'contract_id', 'client_name', 'collection_date', 'payment_method'], true)) {
+                    if ($value === '') {
+                        respond(false, ucwords(str_replace('_', ' ', $field)) . ' cannot be empty.', [], $redirectUrl);
+                    }
+                } elseif ($field === 'status') {
+                    if (!in_array($value, ['collected', 'in process'], true)) {
+                        respond(false, 'Invalid collection status.', [], $redirectUrl);
+                    }
+                } elseif ($field === 'expected_collection_date' && $value === '') {
+                    $value = null;
+                }
+
+                // Recompute dependent financial figures when monetary fields change
+                $contractAmt = ($field === 'contract_amount') ? (float)$value : (float)($row['contract_amount'] ?? 0);
+                $netAmt      = ($field === 'net_amount')      ? (float)$value : (float)($row['net_amount'] ?? 0);
+                $collected   = ($field === 'amount')          ? (float)$value : (float)($row['amount'] ?? 0);
+                $deduction   = ($field === 'deduction')       ? (float)$value : (float)($row['deduction'] ?? 0);
+
+                if (in_array($field, ['contract_amount', 'amount'], true) && $contractAmt > 0 && $collected > $contractAmt) {
+                    respond(false, 'Validation Error: Amount Collected (' . format_money($collected) . ') cannot exceed Contract Amount (' . format_money($contractAmt) . ').', [], $redirectUrl);
+                }
+
+                if (in_array($field, ['contract_amount', 'net_amount', 'amount', 'deduction'], true)) {
+                    $effectiveNet = $netAmt > 0 ? $netAmt : ($contractAmt > 0 ? $contractAmt : $collected);
+                    $effectiveContract = $contractAmt > 0 ? $contractAmt : $effectiveNet;
+                    $balance = compute_balance_collectible($effectiveNet, $collected);
+                    $pct = compute_percentage_collected($effectiveContract, $collected);
+                    $netCol = max(0, $collected - $deduction);
+
+                    $upd = $db->prepare("UPDATE collections SET {$field} = ?, balance_collectible = ?, percentage_collected = ?, net_collections = ? WHERE id = ?");
+                    $upd->execute([$value, $balance, $pct, $netCol, $recordId]);
+                } else {
+                    $upd = $db->prepare("UPDATE collections SET {$field} = ? WHERE id = ?");
+                    $upd->execute([$value, $recordId]);
+                }
+
+                $fieldLabel = ucwords(str_replace('_', ' ', $field));
+                respond(true, "Collection {$row['receipt_no']}: {$fieldLabel} updated.", ['module' => $module, 'record_id' => $recordId, 'field' => $field], $redirectUrl);
+            }
             break;
 
         // ==========================================
@@ -905,7 +1132,7 @@ try {
             $status     = trim($_POST['status'] ?? 'active');
 
             if (empty($bankName) || empty($branch) || empty($code)) {
-                respond(false, 'Bank Name, Branch, and Starting Code are required.', [], '../admin.php?tab=tab-cms&sub=banks');
+                respond(false, 'Bank Name, Branch, and Starting Code are required.', [], '../admin.php?tab=tab-cms&cms_sub=banks');
             }
 
             $stmt = $db->prepare('INSERT INTO system_banks (bank_name, branch, code, account_number, sort_order, status) VALUES (?, ?, ?, ?, ?, ?)');
@@ -916,7 +1143,7 @@ try {
             $log = $db->prepare('INSERT INTO audit_logs (action_type, module, record_id, description) VALUES ("ADD_BANK", "CMS", ?, ?)');
             $log->execute([$bankId, "Admin '{$adminUser['username']}' added bank '{$bankName} ({$branch})' with starting code '{$code}'"]);
 
-            respond(true, "Bank '{$bankName} ({$branch})' [Code: {$code}] added successfully.", ['bank_id' => $bankId], '../admin.php?tab=tab-cms&sub=banks');
+            respond(true, "Bank '{$bankName} ({$branch})' [Code: {$code}] added successfully.", ['bank_id' => $bankId], '../admin.php?tab=tab-cms&cms_sub=banks');
             break;
 
         case 'edit_bank':
@@ -933,7 +1160,7 @@ try {
             $status     = trim($_POST['status'] ?? 'active');
 
             if ($bankId <= 0 || empty($bankName) || empty($branch) || empty($code)) {
-                respond(false, 'Invalid bank data provided. Bank Name, Branch, and Starting Code are required.', [], '../admin.php?tab=tab-cms&sub=banks');
+                respond(false, 'Invalid bank data provided. Bank Name, Branch, and Starting Code are required.', [], '../admin.php?tab=tab-cms&cms_sub=banks');
             }
 
             $stmt = $db->prepare('UPDATE system_banks SET bank_name = ?, branch = ?, code = ?, account_number = ?, sort_order = ?, status = ? WHERE id = ?');
@@ -943,7 +1170,7 @@ try {
             $log = $db->prepare('INSERT INTO audit_logs (action_type, module, record_id, description) VALUES ("EDIT_BANK", "CMS", ?, ?)');
             $log->execute([$bankId, "Admin '{$adminUser['username']}' updated bank #{$bankId} '{$bankName} ({$branch})' - Starting code: '{$code}', Status: {$status}"]);
 
-            respond(true, "Bank '{$bankName}' updated successfully (Starting Code: {$code}).", ['bank_id' => $bankId], '../admin.php?tab=tab-cms&sub=banks');
+            respond(true, "Bank '{$bankName}' updated successfully (Starting Code: {$code}).", ['bank_id' => $bankId], '../admin.php?tab=tab-cms&cms_sub=banks');
             break;
 
         case 'delete_bank':
@@ -953,7 +1180,7 @@ try {
 
             $bankId = intval($_POST['bank_id'] ?? 0);
             if ($bankId <= 0) {
-                respond(false, 'Invalid bank ID.', [], '../admin.php?tab=tab-cms&sub=banks');
+                respond(false, 'Invalid bank ID.', [], '../admin.php?tab=tab-cms&cms_sub=banks');
             }
 
             $stmt = $db->prepare('SELECT * FROM system_banks WHERE id = ?');
@@ -961,7 +1188,7 @@ try {
             $bank = $stmt->fetch();
 
             if (!$bank) {
-                respond(false, 'Bank entry not found.', [], '../admin.php?tab=tab-cms&sub=banks');
+                respond(false, 'Bank entry not found.', [], '../admin.php?tab=tab-cms&cms_sub=banks');
             }
 
             $delStmt = $db->prepare('DELETE FROM system_banks WHERE id = ?');
@@ -971,7 +1198,7 @@ try {
             $log = $db->prepare('INSERT INTO audit_logs (action_type, module, record_id, description) VALUES ("DELETE_BANK", "CMS", ?, ?)');
             $log->execute([$bankId, "Admin '{$adminUser['username']}' deleted bank '{$bank['bank_name']} ({$bank['branch']})'"]);
 
-            respond(true, "Bank '{$bank['bank_name']}' removed from system.", [], '../admin.php?tab=tab-cms&sub=banks');
+            respond(true, "Bank '{$bank['bank_name']}' removed from system.", [], '../admin.php?tab=tab-cms&cms_sub=banks');
             break;
 
         // ==========================================
@@ -989,7 +1216,7 @@ try {
             $status    = trim($_POST['status'] ?? 'active');
 
             if (empty($category) || empty($itemLabel)) {
-                respond(false, 'Dropdown category and label are required.', [], '../admin.php?tab=tab-cms&sub=dropdowns');
+                respond(false, 'Dropdown category and label are required.', [], '../admin.php?tab=tab-cms&cms_sub=dropdowns');
             }
 
             if (empty($itemKey)) {
@@ -1004,7 +1231,7 @@ try {
             $log = $db->prepare('INSERT INTO audit_logs (action_type, module, record_id, description) VALUES ("ADD_DROPDOWN", "CMS", ?, ?)');
             $log->execute([$itemId, "Admin '{$adminUser['username']}' added choice '{$itemLabel}' ({$itemKey}) to '{$category}'"]);
 
-            respond(true, "Option '{$itemLabel}' added to '{$category}'.", ['item_id' => $itemId], '../admin.php?tab=tab-cms&sub=dropdowns');
+            respond(true, "Option '{$itemLabel}' added to '{$category}'.", ['item_id' => $itemId], '../admin.php?tab=tab-cms&cms_sub=dropdowns');
             break;
 
         case 'edit_dropdown_item':
@@ -1020,7 +1247,7 @@ try {
             $status    = trim($_POST['status'] ?? 'active');
 
             if ($itemId <= 0 || empty($itemLabel)) {
-                respond(false, 'Invalid dropdown item data.', [], '../admin.php?tab=tab-cms&sub=dropdowns');
+                respond(false, 'Invalid dropdown item data.', [], '../admin.php?tab=tab-cms&cms_sub=dropdowns');
             }
 
             $stmt = $db->prepare('UPDATE system_dropdowns SET category = ?, item_key = ?, item_label = ?, sort_order = ?, status = ? WHERE id = ?');
@@ -1030,7 +1257,7 @@ try {
             $log = $db->prepare('INSERT INTO audit_logs (action_type, module, record_id, description) VALUES ("EDIT_DROPDOWN", "CMS", ?, ?)');
             $log->execute([$itemId, "Admin '{$adminUser['username']}' updated dropdown choice #{$itemId} '{$itemLabel}'"]);
 
-            respond(true, "Option '{$itemLabel}' updated successfully.", ['item_id' => $itemId], '../admin.php?tab=tab-cms&sub=dropdowns');
+            respond(true, "Option '{$itemLabel}' updated successfully.", ['item_id' => $itemId], '../admin.php?tab=tab-cms&cms_sub=dropdowns');
             break;
 
         case 'delete_dropdown_item':
@@ -1040,7 +1267,7 @@ try {
 
             $itemId = intval($_POST['item_id'] ?? 0);
             if ($itemId <= 0) {
-                respond(false, 'Invalid dropdown item ID.', [], '../admin.php?tab=tab-cms&sub=dropdowns');
+                respond(false, 'Invalid dropdown item ID.', [], '../admin.php?tab=tab-cms&cms_sub=dropdowns');
             }
 
             $stmt = $db->prepare('SELECT * FROM system_dropdowns WHERE id = ?');
@@ -1048,7 +1275,7 @@ try {
             $item = $stmt->fetch();
 
             if (!$item) {
-                respond(false, 'Dropdown item not found.', [], '../admin.php?tab=tab-cms&sub=dropdowns');
+                respond(false, 'Dropdown item not found.', [], '../admin.php?tab=tab-cms&cms_sub=dropdowns');
             }
 
             $delStmt = $db->prepare('DELETE FROM system_dropdowns WHERE id = ?');
@@ -1058,7 +1285,7 @@ try {
             $log = $db->prepare('INSERT INTO audit_logs (action_type, module, record_id, description) VALUES ("DELETE_DROPDOWN", "CMS", ?, ?)');
             $log->execute([$itemId, "Admin '{$adminUser['username']}' deleted dropdown option '{$item['item_label']}' from '{$item['category']}'"]);
 
-            respond(true, "Option '{$item['item_label']}' deleted.", [], '../admin.php?tab=tab-cms&sub=dropdowns');
+            respond(true, "Option '{$item['item_label']}' deleted.", [], '../admin.php?tab=tab-cms&cms_sub=dropdowns');
             break;
 
         // ==========================================
@@ -1080,7 +1307,7 @@ try {
             $status      = trim($_POST['status'] ?? 'active');
 
             if (empty($fieldLabel)) {
-                respond(false, 'Field Label is required.', [], '../admin.php?tab=tab-cms&sub=fields');
+                respond(false, 'Field Label is required.', [], '../admin.php?tab=tab-cms&cms_sub=fields');
             }
 
             if (empty($fieldKey)) {
@@ -1104,7 +1331,7 @@ try {
             $log = $db->prepare('INSERT INTO audit_logs (action_type, module, record_id, description) VALUES ("ADD_CUSTOM_FIELD", "CMS", ?, ?)');
             $log->execute([$fieldId, "Admin '{$adminUser['username']}' created custom field '{$fieldLabel}' ({$fieldKey}) on '{$module}'"]);
 
-            respond(true, "Custom field '{$fieldLabel}' added to {$module}.", ['field_id' => $fieldId], '../admin.php?tab=tab-cms&sub=fields');
+            respond(true, "Custom field '{$fieldLabel}' added to {$module}.", ['field_id' => $fieldId], '../admin.php?tab=tab-cms&cms_sub=fields');
             break;
 
         case 'edit_custom_field':
@@ -1124,7 +1351,7 @@ try {
             $status      = trim($_POST['status'] ?? 'active');
 
             if ($fieldId <= 0 || empty($fieldLabel)) {
-                respond(false, 'Invalid custom field data.', [], '../admin.php?tab=tab-cms&sub=fields');
+                respond(false, 'Invalid custom field data.', [], '../admin.php?tab=tab-cms&cms_sub=fields');
             }
 
             $stmt = $db->prepare('UPDATE custom_fields SET module = ?, field_key = ?, field_label = ?, field_type = ?, field_options = ?, placeholder = ?, is_required = ?, sort_order = ?, status = ? WHERE id = ?');
@@ -1134,7 +1361,7 @@ try {
             $log = $db->prepare('INSERT INTO audit_logs (action_type, module, record_id, description) VALUES ("EDIT_CUSTOM_FIELD", "CMS", ?, ?)');
             $log->execute([$fieldId, "Admin '{$adminUser['username']}' updated custom field #{$fieldId} '{$fieldLabel}'"]);
 
-            respond(true, "Custom field '{$fieldLabel}' updated successfully.", ['field_id' => $fieldId], '../admin.php?tab=tab-cms&sub=fields');
+            respond(true, "Custom field '{$fieldLabel}' updated successfully.", ['field_id' => $fieldId], '../admin.php?tab=tab-cms&cms_sub=fields');
             break;
 
         case 'delete_custom_field':
@@ -1144,7 +1371,7 @@ try {
 
             $fieldId = intval($_POST['field_id'] ?? 0);
             if ($fieldId <= 0) {
-                respond(false, 'Invalid field ID.', [], '../admin.php?tab=tab-cms&sub=fields');
+                respond(false, 'Invalid field ID.', [], '../admin.php?tab=tab-cms&cms_sub=fields');
             }
 
             $stmt = $db->prepare('SELECT * FROM custom_fields WHERE id = ?');
@@ -1152,7 +1379,7 @@ try {
             $field = $stmt->fetch();
 
             if (!$field) {
-                respond(false, 'Custom field not found.', [], '../admin.php?tab=tab-cms&sub=fields');
+                respond(false, 'Custom field not found.', [], '../admin.php?tab=tab-cms&cms_sub=fields');
             }
 
             $delStmt = $db->prepare('DELETE FROM custom_fields WHERE id = ?');
@@ -1162,7 +1389,7 @@ try {
             $log = $db->prepare('INSERT INTO audit_logs (action_type, module, record_id, description) VALUES ("DELETE_CUSTOM_FIELD", "CMS", ?, ?)');
             $log->execute([$fieldId, "Admin '{$adminUser['username']}' deleted custom field '{$field['field_label']}' from '{$field['module']}'"]);
 
-            respond(true, "Custom field '{$field['field_label']}' deleted.", [], '../admin.php?tab=tab-cms&sub=fields');
+            respond(true, "Custom field '{$field['field_label']}' deleted.", [], '../admin.php?tab=tab-cms&cms_sub=fields');
             break;
 
         case 'optimize_database':
@@ -1203,34 +1430,154 @@ try {
             respond(true, 'Audit log archived and pruned. Kept the latest 50 records.', [], '../admin.php?tab=tab-audit');
             break;
 
+        case 'update_finance_reset_password':
+            if (!is_admin()) {
+                respond(false, 'Administrator privileges required.', [], '../admin.php');
+            }
+
+            $adminPassword        = $_POST['admin_password'] ?? '';
+            $newResetPassword     = $_POST['new_reset_password'] ?? '';
+            $confirmResetPassword = $_POST['confirm_reset_password'] ?? '';
+
+            if (empty($adminPassword) || empty($newResetPassword) || empty($confirmResetPassword)) {
+                respond(false, 'All password fields are required to update the Finance Reset Password.', [], '../admin.php?tab=tab-settings');
+            }
+
+            if (!verify_current_admin_password($adminPassword)) {
+                respond(false, 'Your current Admin login password is incorrect.', [], '../admin.php?tab=tab-settings');
+            }
+
+            if (strlen($newResetPassword) < 6) {
+                respond(false, 'The Finance Reset Password must be at least 6 characters long.', [], '../admin.php?tab=tab-settings');
+            }
+
+            if ($newResetPassword !== $confirmResetPassword) {
+                respond(false, 'New Reset Password and confirmation password do not match.', [], '../admin.php?tab=tab-settings');
+            }
+
+            // Enforce that the Reset Password is strictly different from the Admin login password
+            if (verify_current_admin_password($newResetPassword)) {
+                respond(false, 'Security requirement: The Finance Reset Password must be different from your Admin login password.', [], '../admin.php?tab=tab-settings');
+            }
+
+            // Also ensure it does not match any active admin account's login password
+            $adminHashes = $db->query("SELECT password FROM users WHERE role = 'admin' AND status = 'active'")->fetchAll(PDO::FETCH_COLUMN);
+            foreach ($adminHashes as $admHash) {
+                if (is_string($admHash) && password_verify($newResetPassword, $admHash)) {
+                    respond(false, 'Security requirement: The Finance Reset Password must be different from any Administrator login password.', [], '../admin.php?tab=tab-settings');
+                }
+            }
+
+            if (!update_finance_reset_password($newResetPassword)) {
+                respond(false, 'Failed to save the new Finance Reset Password.', [], '../admin.php?tab=tab-settings');
+            }
+
+            $adminUser = current_user();
+            $log = $db->prepare('INSERT INTO audit_logs (action_type, module, record_id, description) VALUES ("UPDATE_RESET_PASSWORD", "SYSTEM", 0, ?)');
+            $log->execute(["Admin '{$adminUser['username']}' updated the separate Finance Officer data reset password."]);
+
+            respond(true, 'Finance Data Reset Password updated successfully!', [], '../admin.php?tab=tab-settings');
+            break;
+
+        case 'reset_finance_data':
         case 'reset_system_data':
             if (!is_admin()) {
                 respond(false, 'Administrator privileges required.', [], '../admin.php');
             }
 
-            try {
-                // Delete all transactions
-                $db->exec('DELETE FROM checks');
-                $db->exec('DELETE FROM cash_requests');
-                $db->exec('DELETE FROM collections');
-                $db->exec('DELETE FROM audit_logs');
+            $resetPassword = $_POST['reset_password'] ?? '';
+            $confirmAck    = $_POST['confirm_ack'] ?? '';
+            $adminUser     = current_user();
 
-                // Reset SQLite autoincrement sequence IDs if applicable
+            if (empty($confirmAck)) {
+                respond(false, 'Please check the confirmation acknowledgement box before resetting Finance Officer data.', [], '../admin.php?tab=tab-settings');
+            }
+
+            if (empty($resetPassword)) {
+                respond(false, 'Please enter the separate Finance Reset Password to confirm this action.', [], '../admin.php?tab=tab-settings');
+            }
+
+            // Verify separate Finance Reset Password (NOT the regular admin login password)
+            if (!verify_finance_reset_password($resetPassword)) {
+                try {
+                    $failLog = $db->prepare('INSERT INTO audit_logs (action_type, module, record_id, description) VALUES ("RESET_DENIED", "SYSTEM", 0, ?)');
+                    $failLog->execute(["Admin '{$adminUser['username']}' attempted to reset Finance Officer data with an invalid reset password."]);
+                } catch (Exception $logEx) {}
+
+                if (verify_current_admin_password($resetPassword)) {
+                    respond(false, 'You entered your Admin login password. Please enter the separate Finance Reset Password instead.', [], '../admin.php?tab=tab-settings');
+                }
+                respond(false, 'Incorrect Finance Reset Password. Finance Officer data reset was cancelled.', [], '../admin.php?tab=tab-settings');
+            }
+
+            // Determine selected Finance Officer modules to clear
+            $allowedModules = ['checks', 'cash_requests', 'collections'];
+            $selectedModules = $_POST['reset_modules'] ?? $allowedModules;
+            if (!is_array($selectedModules)) {
+                $selectedModules = [$selectedModules];
+            }
+            $selectedModules = array_values(array_intersect($allowedModules, $selectedModules));
+
+            if (empty($selectedModules)) {
+                respond(false, 'Please select at least one Finance Officer data module to reset.', [], '../admin.php?tab=tab-settings');
+            }
+
+            try {
+                $deletedCounts = [];
+                $db->beginTransaction();
+
+                foreach ($selectedModules as $table) {
+                    $deletedCounts[$table] = (int)$db->query("SELECT COUNT(*) FROM {$table}")->fetchColumn();
+                    $db->exec("DELETE FROM {$table}");
+                }
+
+                // Reset SQLite autoincrement sequences for cleared tables
                 if (DB_DRIVER === 'sqlite') {
                     try {
-                        $db->exec("DELETE FROM sqlite_sequence WHERE name IN ('checks', 'cash_requests', 'collections', 'audit_logs')");
+                        $quotedTables = implode(', ', array_map(fn($t) => $db->quote($t), $selectedModules));
+                        $db->exec("DELETE FROM sqlite_sequence WHERE name IN ({$quotedTables})");
                     } catch (Exception $seqEx) {
                         // Ignore if sqlite_sequence does not exist
                     }
-                    $db->exec('VACUUM');
                 }
 
-                $adminUser = current_user();
-                $log = $db->prepare('INSERT INTO audit_logs (action_type, module, record_id, description) VALUES ("RESET_DATA", "SYSTEM", 0, ?)');
-                $log->execute(["Admin '{$adminUser['username']}' reset all financial transaction data (checks, cash vouchers, collections)."]);
+                // Build human-readable summary for audit log and flash alert
+                $labelMap = [
+                    'checks'        => 'Checks & Vouchers',
+                    'cash_requests' => 'Cash Requests',
+                    'collections'   => 'Collections'
+                ];
+                $summaryParts = [];
+                $totalCleared = 0;
+                foreach ($selectedModules as $table) {
+                    $cnt = $deletedCounts[$table];
+                    $totalCleared += $cnt;
+                    $summaryParts[] = "{$labelMap[$table]} ({$cnt})";
+                }
+                $summaryText = implode(', ', $summaryParts);
 
-                respond(true, 'System data reset successfully! All checks, vouchers, and collections have been cleared to ₱0.00.', [], '../admin.php?tab=tab-settings');
+                $log = $db->prepare('INSERT INTO audit_logs (action_type, module, record_id, description) VALUES ("RESET_FINANCE_DATA", "SYSTEM", 0, ?)');
+                $log->execute(["Admin '{$adminUser['username']}' reset Finance Officer data: {$summaryText}. Total records cleared: {$totalCleared}."]);
+
+                $db->commit();
+
+                // Run SQLite VACUUM outside transaction to reclaim disk space
+                if (DB_DRIVER === 'sqlite') {
+                    try {
+                        $db->exec('VACUUM');
+                    } catch (Exception $vacEx) {}
+                }
+
+                respond(
+                    true,
+                    "Finance Officer data reset successfully! Cleared {$totalCleared} record(s): {$summaryText}. Users, CMS options, settings, and audit logs were preserved.",
+                    ['cleared' => $deletedCounts, 'total_cleared' => $totalCleared],
+                    '../admin.php?tab=tab-settings'
+                );
             } catch (Exception $e) {
+                if ($db->inTransaction()) {
+                    $db->rollBack();
+                }
                 respond(false, 'Data reset failed: ' . $e->getMessage(), [], '../admin.php?tab=tab-settings');
             }
             break;

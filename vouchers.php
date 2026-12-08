@@ -80,7 +80,7 @@ $vouchers = $stmt->fetchAll();
         <button class="btn btn-primary btn-sm" data-open-modal="modalAddCheck" data-modal-title="New Check Disbursement Voucher (CDV)" data-submit-label="Save Check &amp; Voucher" data-action="add_voucher">
             + Create New Voucher
         </button>
-        <button class="btn btn-outline btn-sm" onclick="window.print();">Print Registry</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="openPrintReport('vouchers');">Print Registry</button>
     </div>
 </div>
 
@@ -281,13 +281,13 @@ $vouchers = $stmt->fetchAll();
                                     'remarks'          => $v['remarks'] ?? '',
                                     'status'           => $v['status'],
                                     'priority_status'  => $priority,
-                                    'funded_by'        => $v['funded_by'] ?? DEFAULT_APPROVER
+                                    'funded_by'        => !empty($v['funded_by']) ? $v['funded_by'] : get_default_approver()
                                 ];
                             ?>
                             <tr>
                                 <!-- 1. Voucher # -->
-                                <td class="col-toggle-vch-code">
-                                    <span class="voucher-code-badge" title="Voucher Number">
+                                <td class="col-toggle-vch-code" <?= inline_edit_attrs('checks', (int)$v['id'], 'voucher_number', $vNo, 'text') ?>>
+                                    <span class="voucher-code-badge" title="Click to edit Voucher Number">
                                         <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
                                         <?= e($vNo) ?>
                                     </span>
@@ -295,42 +295,40 @@ $vouchers = $stmt->fetchAll();
 
                                 <!-- 2. Check # & Bank -->
                                 <td class="col-toggle-vch-check">
-                                    <span class="excel-mono" style="font-weight: 700; color: #1e293b;"><?= e($v['check_number']) ?></span>
-                                    <small style="color: #64748b; font-size: 0.72rem; margin-left: 4px;">(<?= e($v['bank_name']) ?>)</small>
+                                    <span class="excel-mono inline-edit-pill" style="font-weight: 700; color: #1e293b;" <?= inline_edit_attrs('checks', (int)$v['id'], 'check_number', $v['check_number'], 'text') ?> title="Click to edit Check #"><?= e($v['check_number']) ?></span>
+                                    <small class="inline-edit-pill" style="color: #64748b; font-size: 0.72rem; margin-left: 4px;" <?= inline_edit_attrs('checks', (int)$v['id'], 'bank_name', $v['bank_name'], 'select', 'banks') ?> title="Click to change Bank">(<?= e($v['bank_name']) ?>)</small>
                                 </td>
 
                                 <!-- 3. Issue Date -->
-                                <td class="col-toggle-vch-issuedate" style="text-align: center; font-size: 0.78rem;" class="excel-mono">
+                                <td class="col-toggle-vch-issuedate excel-mono" style="text-align: center; font-size: 0.78rem;" <?= inline_edit_attrs('checks', (int)$v['id'], 'issue_date', $v['issue_date'], 'date') ?>>
                                     <?= format_date($v['issue_date']) ?>
                                 </td>
 
                                 <!-- 4. Cheque Date -->
-                                <td class="col-toggle-vch-chequedate" style="text-align: center; font-size: 0.78rem;" class="excel-mono">
+                                <td class="col-toggle-vch-chequedate excel-mono" style="text-align: center; font-size: 0.78rem;" <?= inline_edit_attrs('checks', (int)$v['id'], 'check_date', $v['check_date'] ?? '', 'date') ?>>
                                     <?= !empty($v['check_date']) ? format_date($v['check_date']) : '<span style="color: #94a3b8; font-style: italic;">Pending</span>' ?>
                                 </td>
 
                                 <!-- 5. Payee -->
-                                <td class="col-toggle-vch-payee" style="font-weight: 600; color: #0f172a;">
+                                <td class="col-toggle-vch-payee" style="font-weight: 600; color: #0f172a;" <?= inline_edit_attrs('checks', (int)$v['id'], 'payee', $v['payee'], 'text') ?>>
                                     <?= e($v['payee']) ?>
                                 </td>
 
                                 <!-- 6. Project & District -->
                                 <td class="col-toggle-vch-project">
-                                    <span><?= e($v['project_name']) ?></span>
-                                    <?php if (!empty($v['project_district'])): ?>
-                                        <span class="badge" style="background: rgba(0, 0, 0, 0.04); font-size: 0.68rem; margin-left: 4px;"><?= e($v['project_district']) ?></span>
-                                    <?php endif; ?>
+                                    <span class="inline-edit-pill" <?= inline_edit_attrs('checks', (int)$v['id'], 'project_name', $v['project_name'], 'text') ?> title="Click to edit Project"><?= e($v['project_name']) ?></span>
+                                    <span class="badge inline-edit-pill" style="background: rgba(0, 0, 0, 0.04); font-size: 0.68rem; margin-left: 4px;" <?= inline_edit_attrs('checks', (int)$v['id'], 'project_district', $v['project_district'] ?? '', 'select', 'districts') ?> title="Click to change District"><?= !empty($v['project_district']) ? e($v['project_district']) : '+ District' ?></span>
                                 </td>
 
                                 <!-- 7. Category -->
-                                <td class="col-toggle-vch-category" style="text-align: center;">
+                                <td class="col-toggle-vch-category" style="text-align: center;" <?= inline_edit_attrs('checks', (int)$v['id'], 'category', $v['category'] ?? 'Materials', 'select', 'categories') ?>>
                                     <span class="category-badge-excel">
                                         <?= e($v['category'] ?? 'General') ?>
                                     </span>
                                 </td>
 
                                 <!-- 8. Priority -->
-                                <td class="col-toggle-vch-priority" style="text-align: center;">
+                                <td class="col-toggle-vch-priority" style="text-align: center;" <?= inline_edit_attrs('checks', (int)$v['id'], 'priority_status', $priority, 'select', 'priorities') ?>>
                                     <?php if ($priority === 'Prioritized'): ?>
                                         <span class="badge badge-prioritized" style="font-size: 0.68rem; padding: 2px 6px;">Prioritized</span>
                                     <?php elseif ($priority === 'Hold'): ?>
@@ -341,7 +339,7 @@ $vouchers = $stmt->fetchAll();
                                 </td>
 
                                 <!-- 9. Amount -->
-                                <td class="col-toggle-vch-amount excel-num" style="color: #0f172a; font-weight: 700;">
+                                <td class="col-toggle-vch-amount excel-num" style="color: #0f172a; font-weight: 700;" <?= inline_edit_attrs('checks', (int)$v['id'], 'amount', $v['amount'], 'number') ?>>
                                     <?= format_money($v['amount']) ?>
                                 </td>
 
@@ -357,7 +355,7 @@ $vouchers = $stmt->fetchAll();
                                         </span>
                                     <?php endif; ?>
                                 </td>
-                                <?= render_custom_field_table_cells('checks', $v['custom_fields'] ?? '') ?>
+                                <?= render_custom_field_table_cells('checks', $v['custom_fields'] ?? '', '', (int)$v['id']) ?>
                                 <!-- 11. Actions -->
                                 <td style="text-align: center;" class="no-print">
                                     <div style="display: flex; gap: 0.25rem; justify-content: center; align-items: center;">
@@ -577,44 +575,45 @@ $vouchers = $stmt->fetchAll();
 <script>
     let activeVoucherCheckId = null;
 
-    document.addEventListener('DOMContentLoaded', () => {
-        document.querySelectorAll('.btn-print-check-voucher').forEach(btn => {
-            btn.addEventListener('click', () => {
-                const data = JSON.parse(btn.getAttribute('data-voucher') || '{}');
-                activeVoucherCheckId = data.id;
+    if (!window.__vouchersDelegatedBound) {
+        window.__vouchersDelegatedBound = true;
+        document.addEventListener('click', (e) => {
+            const btn = e.target.closest('.btn-print-check-voucher');
+            if (!btn) return;
+            const data = JSON.parse(btn.getAttribute('data-voucher') || '{}');
+            activeVoucherCheckId = data.id;
 
-                const vNo = data.voucher_number || '-';
-                document.getElementById('cdvVoucherRef').textContent = vNo;
-                
-                // Extract serial for red "No."
-                const serialMatch = vNo.match(/(\d+)$/);
-                document.getElementById('cdvVoucherSerial').textContent = serialMatch ? serialMatch[1] : (data.id ? String(data.id).padStart(5, '0') : '00001');
+            const vNo = data.voucher_number || '-';
+            document.getElementById('cdvVoucherRef').textContent = vNo;
+            
+            // Extract serial for red "No."
+            const serialMatch = vNo.match(/(\d+)$/);
+            document.getElementById('cdvVoucherSerial').textContent = serialMatch ? serialMatch[1] : (data.id ? String(data.id).padStart(5, '0') : '00001');
 
-                document.getElementById('cdvCheckNo').textContent = data.check_number || '-';
-                document.getElementById('cdvBank').textContent = data.bank_name || '-';
-                document.getElementById('cdvCheckDate').textContent = data.check_date || data.issue_date || '-';
-                document.getElementById('cdvPayee').textContent = data.payee || '-';
-                
-                let projText = data.project_name || '-';
-                if (data.project_district) projText += ' (' + data.project_district + ')';
-                document.getElementById('cdvProject').textContent = projText;
+            document.getElementById('cdvCheckNo').textContent = data.check_number || '-';
+            document.getElementById('cdvBank').textContent = data.bank_name || '-';
+            document.getElementById('cdvCheckDate').textContent = data.check_date || data.issue_date || '-';
+            document.getElementById('cdvPayee').textContent = data.payee || '-';
+            
+            let projText = data.project_name || '-';
+            if (data.project_district) projText += ' (' + data.project_district + ')';
+            document.getElementById('cdvProject').textContent = projText;
 
-                document.getElementById('cdvParticulars').textContent = data.remarks || ('Check disbursement for ' + (data.project_name || 'project operations') + '.');
-                document.getElementById('cdvCategory').textContent = data.category || 'Materials & Operations';
+            document.getElementById('cdvParticulars').textContent = data.remarks || ('Check disbursement for ' + (data.project_name || 'project operations') + '.');
+            document.getElementById('cdvCategory').textContent = data.category || 'Materials & Operations';
 
-                const formattedMoney = '₱ ' + parseFloat(data.amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2 });
-                document.getElementById('cdvAmountFigures').textContent = formattedMoney;
-                document.getElementById('cdvBottomAmount').textContent = formattedMoney;
-                document.getElementById('cdvAmountWords').textContent = data.amount_words || '';
+            const formattedMoney = '₱ ' + parseFloat(data.amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2 });
+            document.getElementById('cdvAmountFigures').textContent = formattedMoney;
+            document.getElementById('cdvBottomAmount').textContent = formattedMoney;
+            document.getElementById('cdvAmountWords').textContent = data.amount_words || '';
 
-                // Set hrefs for direct standalone printing
-                document.getElementById('btnLinkPrintVoucher').href = 'print_voucher.php?id=' + encodeURIComponent(data.id);
-                document.getElementById('btnLinkPrintCheck').href = 'print_check.php?id=' + encodeURIComponent(data.id);
+            // Set hrefs for direct standalone printing
+            document.getElementById('btnLinkPrintVoucher').href = 'print_voucher.php?id=' + encodeURIComponent(data.id);
+            document.getElementById('btnLinkPrintCheck').href = 'print_check.php?id=' + encodeURIComponent(data.id);
 
-                openModal('modalPrintCheckVoucher');
-            });
+            openModal('modalPrintCheckVoucher');
         });
-    });
+    }
 </script>
 
 <?php require_once __DIR__ . '/includes/footer.php'; ?>
