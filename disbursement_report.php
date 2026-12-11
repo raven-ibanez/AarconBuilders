@@ -19,9 +19,7 @@ $startDate = $_GET['start_date'] ?? '';
 $endDate = $_GET['end_date'] ?? '';
 
 // Category-Specific Filters
-$colStatus = $_GET['col_status'] ?? 'all';   // 'all', 'collected', 'in process'
-$colDistrict = $_GET['col_district'] ?? 'all';
-$colMethod = $_GET['col_method'] ?? 'all';
+$colProject = trim((string)($_GET['col_project'] ?? ''));
 
 $chkPriority = $_GET['chk_priority'] ?? 'all'; // 'all', 'Standard', 'Prioritized', 'Hold'
 $chkDistrict = $_GET['chk_district'] ?? 'all';
@@ -29,7 +27,7 @@ $chkDistrict = $_GET['chk_district'] ?? 'all';
 $cashDistrict = $_GET['cash_district'] ?? 'all';
 $cashStatus = $_GET['cash_status'] ?? 'all'; // 'all', 'approved', 'disbursed', 'pending'
 
-$colWhere = 'WHERE 1=1';
+$colWhere = "WHERE cp.status = 'Received'";
 $chkWhere = "WHERE status = 'funded'";
 $cashWhere = "WHERE status IN ('approved', 'disbursed')";
 
@@ -37,21 +35,21 @@ $periodLabel = 'All Time';
 
 if ($period === 'today') {
     $today = date('Y-m-d');
-    $colWhere .= " AND collection_date = '{$today}'";
+    $colWhere .= " AND cp.date_received = '{$today}'";
     $chkWhere .= " AND check_date = '{$today}'";
     $cashWhere .= " AND request_date = '{$today}'";
     $periodLabel = 'Today (' . date('M d, Y') . ')';
 } elseif ($period === 'week') {
     $startOfWeek = date('Y-m-d', strtotime('monday this week'));
     $endOfWeek = date('Y-m-d', strtotime('sunday this week'));
-    $colWhere .= " AND collection_date BETWEEN '{$startOfWeek}' AND '{$endOfWeek}'";
+    $colWhere .= " AND cp.date_received BETWEEN '{$startOfWeek}' AND '{$endOfWeek}'";
     $chkWhere .= " AND check_date BETWEEN '{$startOfWeek}' AND '{$endOfWeek}'";
     $cashWhere .= " AND request_date BETWEEN '{$startOfWeek}' AND '{$endOfWeek}'";
     $periodLabel = 'This Week';
 } elseif ($period === 'month') {
     $startOfMonth = date('Y-m-01');
     $endOfMonth = date('Y-m-t');
-    $colWhere .= " AND collection_date BETWEEN '{$startOfMonth}' AND '{$endOfMonth}'";
+    $colWhere .= " AND cp.date_received BETWEEN '{$startOfMonth}' AND '{$endOfMonth}'";
     $chkWhere .= " AND check_date BETWEEN '{$startOfMonth}' AND '{$endOfMonth}'";
     $cashWhere .= " AND request_date BETWEEN '{$startOfMonth}' AND '{$endOfMonth}'";
     $periodLabel = date('F Y');
@@ -60,22 +58,16 @@ if ($period === 'today') {
     if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $startDate) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $endDate)) {
         $quotedStart = $db->quote($startDate);
         $quotedEnd = $db->quote($endDate);
-        $colWhere .= " AND collection_date BETWEEN {$quotedStart} AND {$quotedEnd}";
+        $colWhere .= " AND cp.date_received BETWEEN {$quotedStart} AND {$quotedEnd}";
         $chkWhere .= " AND check_date BETWEEN {$quotedStart} AND {$quotedEnd}";
         $cashWhere .= " AND request_date BETWEEN {$quotedStart} AND {$quotedEnd}";
         $periodLabel = date('M d, Y', strtotime($startDate)) . ' to ' . date('M d, Y', strtotime($endDate));
     }
 }
 
-// Apply Category 1: Collections Filters
-if ($colStatus !== 'all' && !empty($colStatus)) {
-    $colWhere .= " AND status = " . $db->quote($colStatus);
-}
-if ($colDistrict !== 'all' && !empty($colDistrict)) {
-    $colWhere .= " AND project_district = " . $db->quote($colDistrict);
-}
-if ($colMethod !== 'all' && !empty($colMethod)) {
-    $colWhere .= " AND payment_method = " . $db->quote($colMethod);
+// Apply Category 1: Collections (Received Payments) Filter by project_id
+if ($colProject !== '') {
+    $colWhere .= ' AND cp.project_id = ' . $db->quote($colProject);
 }
 
 // Apply Category 2: Funded Checks Filters
@@ -94,9 +86,20 @@ if ($cashStatus !== 'all' && !empty($cashStatus)) {
     $cashWhere .= " AND status = " . $db->quote($cashStatus);
 }
 
-// 1. Collections (Inflow)
-$collections = $db->query("SELECT * FROM collections {$colWhere} ORDER BY collection_date ASC")->fetchAll();
-$totalInflow = array_sum(array_column($collections, 'amount'));
+// Projects dropdown for Collections filter
+$disbProjectsList = $db->query(
+    'SELECT project_id, project_name, contract_id FROM projects ORDER BY project_name ASC, project_id ASC'
+)->fetchAll();
+
+// 1. Collections (Received Inflow ONLY from unified collection_payments joined via project_id)
+$collections = $db->query(
+    "SELECT cp.*, p.project_name, p.contract_id, p.project_type
+     FROM collection_payments cp
+     INNER JOIN projects p ON p.project_id = cp.project_id
+     {$colWhere}
+     ORDER BY cp.date_received ASC, cp.payment_id ASC"
+)->fetchAll();
+$totalInflow = array_sum(array_column($collections, 'net_collection'));
 
 // 2. Funded Checks (Outflow)
 $fundedChecks = $db->query("SELECT * FROM checks {$chkWhere} ORDER BY check_date ASC")->fetchAll();
@@ -118,9 +121,9 @@ $netCashBalance = $totalInflow - $totalOutflow;
         <p class="page-subtitle">Statement period: <?= e($periodLabel) ?> &bull; Real-time editable ledger</p>
     </div>
     <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
-        <button type="button" class="btn btn-success btn-sm" data-open-modal="modalAddCollection">
-            + Input Collection
-        </button>
+        <a href="record_payment.php" class="btn btn-success btn-sm">
+            + Record Payment
+        </a>
         <button type="button" class="btn btn-outline btn-sm" data-open-modal="modalAddCheck">
             + New Check / Voucher
         </button>
@@ -138,9 +141,7 @@ $netCashBalance = $totalInflow - $totalOutflow;
     <form action="disbursement_report.php" method="GET"
         style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin: 0;">
         <!-- Retain category filters across period clicks -->
-        <input type="hidden" name="col_status" value="<?= e($colStatus) ?>">
-        <input type="hidden" name="col_district" value="<?= e($colDistrict) ?>">
-        <input type="hidden" name="col_method" value="<?= e($colMethod) ?>">
+        <input type="hidden" name="col_project" value="<?= e($colProject) ?>">
         <input type="hidden" name="chk_priority" value="<?= e($chkPriority) ?>">
         <input type="hidden" name="chk_district" value="<?= e($chkDistrict) ?>">
         <input type="hidden" name="cash_district" value="<?= e($cashDistrict) ?>">
@@ -149,13 +150,13 @@ $netCashBalance = $totalInflow - $totalOutflow;
         <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
             <span style="font-weight: 600; font-size: 0.82rem; color: #475569; margin-right: 0.25rem;">Statement
                 Period:</span>
-            <a href="disbursement_report.php?period=all&col_status=<?= urlencode($colStatus) ?>&col_district=<?= urlencode($colDistrict) ?>&chk_priority=<?= urlencode($chkPriority) ?>&chk_district=<?= urlencode($chkDistrict) ?>"
+            <a href="disbursement_report.php?period=all&col_project=<?= urlencode($colProject) ?>&chk_priority=<?= urlencode($chkPriority) ?>&chk_district=<?= urlencode($chkDistrict) ?>"
                 class="btn btn-sm <?= $period === 'all' ? 'btn-primary' : 'btn-outline' ?>">All</a>
-            <a href="disbursement_report.php?period=month&col_status=<?= urlencode($colStatus) ?>&col_district=<?= urlencode($colDistrict) ?>&chk_priority=<?= urlencode($chkPriority) ?>&chk_district=<?= urlencode($chkDistrict) ?>"
+            <a href="disbursement_report.php?period=month&col_project=<?= urlencode($colProject) ?>&chk_priority=<?= urlencode($chkPriority) ?>&chk_district=<?= urlencode($chkDistrict) ?>"
                 class="btn btn-sm <?= $period === 'month' ? 'btn-primary' : 'btn-outline' ?>">Month</a>
-            <a href="disbursement_report.php?period=week&col_status=<?= urlencode($colStatus) ?>&col_district=<?= urlencode($colDistrict) ?>&chk_priority=<?= urlencode($chkPriority) ?>&chk_district=<?= urlencode($chkDistrict) ?>"
+            <a href="disbursement_report.php?period=week&col_project=<?= urlencode($colProject) ?>&chk_priority=<?= urlencode($chkPriority) ?>&chk_district=<?= urlencode($chkDistrict) ?>"
                 class="btn btn-sm <?= $period === 'week' ? 'btn-primary' : 'btn-outline' ?>">Week</a>
-            <a href="disbursement_report.php?period=today&col_status=<?= urlencode($colStatus) ?>&col_district=<?= urlencode($colDistrict) ?>&chk_priority=<?= urlencode($chkPriority) ?>&chk_district=<?= urlencode($chkDistrict) ?>"
+            <a href="disbursement_report.php?period=today&col_project=<?= urlencode($colProject) ?>&chk_priority=<?= urlencode($chkPriority) ?>&chk_district=<?= urlencode($chkDistrict) ?>"
                 class="btn btn-sm <?= $period === 'today' ? 'btn-primary' : 'btn-outline' ?>">Today</a>
         </div>
         <div style="display: flex; align-items: center; gap: 0.4rem;">
@@ -166,7 +167,7 @@ $netCashBalance = $totalInflow - $totalOutflow;
             <input type="date" name="end_date" class="form-control"
                 style="width: auto; padding: 0.25rem 0.5rem; font-size: 0.8rem;" value="<?= e($endDate) ?>" required>
             <button type="submit" class="btn btn-outline btn-sm">Filter Dates</button>
-            <?php if ($period !== 'all' || $colStatus !== 'all' || $colDistrict !== 'all' || $chkPriority !== 'all' || $chkDistrict !== 'all'): ?>
+            <?php if ($period !== 'all' || $colProject !== '' || $chkPriority !== 'all' || $chkDistrict !== 'all' || $cashStatus !== 'all' || $cashDistrict !== 'all'): ?>
                 <a href="disbursement_report.php" class="btn btn-outline btn-sm" style="color: var(--text-muted);">&times;
                     Reset All</a>
             <?php endif; ?>
@@ -335,23 +336,23 @@ $netCashBalance = $totalInflow - $totalOutflow;
                         <div class="col-picker-body">
                             <label class="col-picker-item">
                                 <input type="checkbox" data-report-toggle="disb-col-date" checked>
-                                <span>Date</span>
+                                <span>Date Received</span>
                             </label>
                             <label class="col-picker-item">
                                 <input type="checkbox" data-report-toggle="disb-col-receipt" checked>
-                                <span>OR / Receipt #</span>
-                            </label>
-                            <label class="col-picker-item">
-                                <input type="checkbox" data-report-toggle="disb-col-client" checked>
-                                <span>Client / Customer</span>
+                                <span>Project ID &amp; Contract ID</span>
                             </label>
                             <label class="col-picker-item">
                                 <input type="checkbox" data-report-toggle="disb-col-project" checked>
-                                <span>Project &amp; District</span>
+                                <span>Project Name</span>
+                            </label>
+                            <label class="col-picker-item">
+                                <input type="checkbox" data-report-toggle="disb-col-client" checked>
+                                <span>Remarks</span>
                             </label>
                             <label class="col-picker-item">
                                 <input type="checkbox" data-report-toggle="disb-col-method" checked>
-                                <span>Method</span>
+                                <span>Billing &amp; Deductions</span>
                             </label>
                             <label class="col-picker-item">
                                 <input type="checkbox" data-report-toggle="disb-col-status" checked>
@@ -359,20 +360,20 @@ $netCashBalance = $totalInflow - $totalOutflow;
                             </label>
                             <label class="col-picker-item">
                                 <input type="checkbox" data-report-toggle="disb-col-amount" checked>
-                                <span>Amount</span>
+                                <span>Net Collection</span>
                             </label>
                         </div>
                     </div>
                 </div>
 
-                <button type="button" class="btn btn-success btn-sm no-print" data-open-modal="modalAddCollection"
+                <button type="button" class="btn btn-success btn-sm no-print btn-open-record-payment"
                     style="padding: 2px 8px; font-size: 0.75rem;">
-                    + Input Collection
+                    + Record Payment
                 </button>
             </div>
         </div>
 
-        <!-- Dedicated Category Filter: Collections -->
+        <!-- Dedicated Category Filter: Collections (Received Only) -->
         <div class="no-print"
             style="padding: 0.65rem 1.25rem; border-bottom: 1px solid rgba(0, 0, 0, 0.06); display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;">
             <form action="disbursement_report.php" method="GET"
@@ -386,108 +387,105 @@ $netCashBalance = $totalInflow - $totalOutflow;
                 <input type="hidden" name="cash_district" value="<?= e($cashDistrict) ?>">
                 <input type="hidden" name="cash_status" value="<?= e($cashStatus) ?>">
 
-                <span style="font-weight: 600; font-size: 0.78rem; color: #475569;">Filter:</span>
+                <span style="font-weight: 600; font-size: 0.78rem; color: #475569;">Filter Project:</span>
 
-                <select name="col_status" class="form-control"
-                    style="padding: 0.2rem 0.4rem; font-size: 0.78rem; width: auto;" onchange="this.form.submit();">
-                    <option value="all" <?= $colStatus === 'all' ? 'selected' : '' ?>>All Statuses</option>
-                    <option value="collected" <?= $colStatus === 'collected' ? 'selected' : '' ?>>Collected (Realized)
-                    </option>
-                    <option value="in process" <?= $colStatus === 'in process' ? 'selected' : '' ?>>In Process (Pending)
-                    </option>
-                </select>
-
-                <select name="col_district" class="form-control"
-                    style="padding: 0.2rem 0.4rem; font-size: 0.78rem; width: auto;" onchange="this.form.submit();">
-                    <option value="all">All Districts</option>
-                    <?php foreach ($districtsList as $dCode => $dName): ?>
-                        <option value="<?= e($dCode) ?>" <?= $colDistrict === $dCode ? 'selected' : '' ?>><?= e($dCode) ?>
+                <select name="col_project" class="form-control"
+                    style="padding: 0.2rem 0.45rem; font-size: 0.78rem; width: auto; max-width: 280px;" onchange="this.form.submit();">
+                    <option value="">All Projects (Received Only)</option>
+                    <?php foreach ($disbProjectsList as $dp): ?>
+                        <?php $dpCode = (string)$dp['project_id']; ?>
+                        <option value="<?= e($dpCode) ?>" <?= $colProject === $dpCode ? 'selected' : '' ?>>
+                            [<?= e($dpCode) ?>] <?= e($dp['project_name']) ?><?= !empty($dp['contract_id']) ? ' (' . e($dp['contract_id']) . ')' : '' ?>
                         </option>
                     <?php endforeach; ?>
                 </select>
 
-                <select name="col_method" class="form-control"
-                    style="padding: 0.2rem 0.4rem; font-size: 0.78rem; width: auto;" onchange="this.form.submit();">
-                    <option value="all">All Payment Methods</option>
-                    <option value="Bank Deposit" <?= $colMethod === 'Bank Deposit' ? 'selected' : '' ?>>Bank Deposit
-                    </option>
-                    <option value="Cash" <?= $colMethod === 'Cash' ? 'selected' : '' ?>>Cash</option>
-                    <option value="Online Transfer" <?= $colMethod === 'Online Transfer' ? 'selected' : '' ?>>Online
-                        Transfer</option>
-                    <option value="Incoming Check" <?= $colMethod === 'Incoming Check' ? 'selected' : '' ?>>Incoming Check
-                    </option>
-                </select>
-
-                <?php if ($colStatus !== 'all' || $colDistrict !== 'all' || $colMethod !== 'all'): ?>
-                    <a href="disbursement_report.php?period=<?= urlencode($period) ?>&start_date=<?= urlencode($startDate) ?>&end_date=<?= urlencode($endDate) ?>&col_status=all&col_district=all&col_method=all&chk_priority=<?= urlencode($chkPriority) ?>&chk_district=<?= urlencode($chkDistrict) ?>"
+                <?php if ($colProject !== ''): ?>
+                    <a href="disbursement_report.php?period=<?= urlencode($period) ?>&start_date=<?= urlencode($startDate) ?>&end_date=<?= urlencode($endDate) ?>&col_project=&chk_priority=<?= urlencode($chkPriority) ?>&chk_district=<?= urlencode($chkDistrict) ?>&cash_status=<?= urlencode($cashStatus) ?>&cash_district=<?= urlencode($cashDistrict) ?>"
                         style="color: var(--color-danger); text-decoration: none; font-size: 0.75rem;">
                         &times; Reset Filter
                     </a>
                 <?php endif; ?>
             </form>
             <div style="color: var(--text-muted); font-size: 0.75rem;">
-                Showing <strong><?= count($collections) ?></strong> collection receipt(s)
+                Showing <strong><?= count($collections) ?></strong> received collection(s)
             </div>
         </div>
 
         <div>
             <?php if (empty($collections)): ?>
-                <div class="empty-state">No collections recorded matching current filters.</div>
+                <div class="empty-state">No received collections recorded matching current filters.</div>
             <?php else: ?>
                 <div class="table-responsive">
                     <table class="excel-table" id="disbCollectionsTable">
                         <thead>
                             <tr>
-                                <th class="col-toggle-disb-col-date" style="min-width: 95px; text-align: center;">DATE</th>
-                                <th class="col-toggle-disb-col-receipt" style="min-width: 140px;">OR / RECEIPT #</th>
-                                <th class="col-toggle-disb-col-client" style="min-width: 180px;">CLIENT / CUSTOMER</th>
-                                <th class="col-toggle-disb-col-project" style="min-width: 170px;">PROJECT &amp; DISTRICT
-                                </th>
-                                <th class="col-toggle-disb-col-method" style="min-width: 120px;">METHOD</th>
-                                <th class="col-toggle-disb-col-status" style="min-width: 95px; text-align: center;">STATUS
-                                </th>
-                                <th class="col-toggle-disb-col-amount" style="min-width: 120px; text-align: right;">AMOUNT
-                                </th>
+                                <th class="col-toggle-disb-col-date" style="min-width: 105px; text-align: center;">Date Received</th>
+                                <th class="col-toggle-disb-col-receipt" style="min-width: 120px;">PROJECT ID</th>
+                                <th class="col-toggle-disb-col-project" style="min-width: 195px;">PROJECT NAME</th>
+                                <th class="col-toggle-disb-col-client" style="min-width: 155px;">REMARKS</th>
+                                <th class="col-toggle-disb-col-method" style="min-width: 135px; text-align: right;">BILLING / DED.</th>
+                                <th class="col-toggle-disb-col-status" style="min-width: 95px; text-align: center;">STATUS</th>
+                                <th class="col-toggle-disb-col-amount" style="min-width: 125px; text-align: right;">NET COLLECTION</th>
                                 <th style="min-width: 80px; text-align: center;" class="no-print">ACTION</th>
                             </tr>
                         </thead>
                         <tbody>
                             <?php foreach ($collections as $col): ?>
+                                <?php
+                                $colPid  = (string)$col['project_id'];
+                                $colCode = $colPid;
+                                $colNet  = round((float)$col['net_collection'], 2);
+                                $colPayload = [
+                                    'payment_id'                  => (int)$col['payment_id'],
+                                    'project_id'                  => $colPid,
+                                    'project_code'                => $colCode,
+                                    'project_name'                => $col['project_name'],
+                                    'contract_id'                 => $col['contract_id'] ?? '',
+                                    'billing_on_process'          => round((float)$col['billing_on_process'], 2),
+                                    'deductions'                  => round((float)$col['deductions'], 2),
+                                    'net_collection'              => $colNet,
+                                    'remarks'                     => $col['remarks'] ?? '',
+                                    'status'                      => 'Received',
+                                    'expected_date_of_collection' => $col['expected_date_of_collection'] ?? '',
+                                    'date_received'               => $col['date_received'] ?? '',
+                                    'over_collection_confirmed'   => (int)($col['over_collection_confirmed'] ?? 0),
+                                ];
+                                ?>
                                 <tr>
                                     <td class="col-toggle-disb-col-date excel-mono"
-                                        style="text-align: center; font-size: 0.78rem;" <?= inline_edit_attrs('collections', (int) $col['id'], 'collection_date', $col['collection_date'], 'date') ?>>
-                                        <?= format_date($col['collection_date']) ?></td>
-                                    <td class="col-toggle-disb-col-receipt" <?= inline_edit_attrs('collections', (int) $col['id'], 'receipt_no', $col['receipt_no'], 'text') ?>>
-                                        <span class="excel-mono"
-                                            style="font-weight: 700; color: #0f172a;"><?= e($col['receipt_no']) ?></span>
+                                        style="text-align: center; font-size: 0.78rem;">
+                                        <?= format_date($col['date_received']) ?>
                                     </td>
-                                    <td class="col-toggle-disb-col-client" style="font-weight: 600; color: #0f172a;"
-                                        <?= inline_edit_attrs('collections', (int) $col['id'], 'client_name', $col['client_name'], 'text') ?>><?= e($col['client_name']) ?></td>
-                                    <td class="col-toggle-disb-col-project">
-                                        <span class="inline-edit-pill" <?= inline_edit_attrs('collections', (int) $col['id'], 'project_name', $col['project_name'], 'text') ?>><?= e($col['project_name']) ?></span>
-                                        <span class="badge inline-edit-pill"
-                                            style="background: rgba(0, 0, 0, 0.04); font-size: 0.68rem; margin-left: 4px;"
-                                            <?= inline_edit_attrs('collections', (int) $col['id'], 'project_district', $col['project_district'] ?? '', 'select', 'districts') ?>><?= !empty($col['project_district']) ? e($col['project_district']) : '+ District' ?></span>
-                                    </td>
-                                    <td class="col-toggle-disb-col-method" <?= inline_edit_attrs('collections', (int) $col['id'], 'payment_method', $col['payment_method'], 'select', 'payment_methods') ?>><span
-                                            class="badge"
-                                            style="background: rgba(0, 0, 0, 0.04); font-size: 0.72rem;"><?= e($col['payment_method']) ?></span>
-                                    </td>
-                                    <td class="col-toggle-disb-col-status" style="text-align: center;"
-                                        <?= inline_edit_attrs('collections', (int) $col['id'], 'status', $col['status'], 'select', 'collection_status') ?>>
-                                        <?php if ($col['status'] === 'collected'): ?>
-                                            <span class="badge badge-collected" style="font-size: 0.7rem;">Collected</span>
-                                        <?php else: ?>
-                                            <span class="badge badge-inprocess" style="font-size: 0.7rem;">In Process</span>
+                                    <td class="col-toggle-disb-col-receipt">
+                                        <span class="project-id-badge" style="cursor: default;"><?= e($colCode) ?></span>
+                                        <?php if (!empty($col['contract_id'])): ?>
+                                            <div style="font-size: 0.67rem; color: #64748b; font-family: var(--font-mono); margin-top: 2px;"><?= e($col['contract_id']) ?></div>
                                         <?php endif; ?>
                                     </td>
-                                    <td class="col-toggle-disb-col-amount excel-num" style="color: #059669; font-weight: 700;"
-                                        <?= inline_edit_attrs('collections', (int) $col['id'], 'amount', $col['amount'], 'number') ?>><?= format_money($col['amount']) ?></td>
+                                    <td class="col-toggle-disb-col-project">
+                                        <span style="font-weight: 700; color: #0f172a;"><?= e($col['project_name']) ?></span>
+                                    </td>
+                                    <td class="col-toggle-disb-col-client" style="color: #334155;">
+                                        <?= !empty($col['remarks']) ? e($col['remarks']) : '&mdash;' ?>
+                                    </td>
+                                    <td class="col-toggle-disb-col-method excel-num">
+                                        <div><?= format_money($col['billing_on_process']) ?></div>
+                                        <?php if ((float)$col['deductions'] > 0): ?>
+                                            <div style="font-size: 0.68rem; color: #b91c1c;">Ded: <?= format_money($col['deductions']) ?></div>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td class="col-toggle-disb-col-status" style="text-align: center;">
+                                        <span class="badge badge-collected" style="font-size: 0.7rem;">Received</span>
+                                    </td>
+                                    <td class="col-toggle-disb-col-amount excel-num" style="color: <?= $colNet < 0 ? '#dc2626' : '#059669' ?>; font-weight: 700;">
+                                        <?= format_money($colNet) ?>
+                                    </td>
                                     <td class="action-cell no-print" style="text-align: center;">
-                                        <button type="button" class="btn btn-outline btn-sm btn-edit-collection"
-                                            style="padding: 1px 6px; font-size: 0.72rem; color: #dc2626; border-color: #fca5a5;"
-                                            title="Edit Collection Record"
-                                            data-collection='<?= htmlspecialchars(json_encode($col), ENT_QUOTES, 'UTF-8') ?>'>
+                                        <button type="button" class="btn btn-outline btn-sm btn-edit-payment"
+                                            style="padding: 1px 6px; font-size: 0.72rem;"
+                                            title="Edit Payment Record"
+                                            data-payment="<?= e(json_encode($colPayload, JSON_UNESCAPED_UNICODE)) ?>">
                                             Edit
                                         </button>
                                     </td>
@@ -497,8 +495,8 @@ $netCashBalance = $totalInflow - $totalOutflow;
                         <tfoot>
                             <tr>
                                 <th colspan="6" style="text-align: right; text-transform: uppercase;">Total Collections
-                                    (Inflow):</th>
-                                <th class="col-toggle-disb-col-amount excel-num" style="color: #059669;">
+                                    (Inflow &mdash; Received Only):</th>
+                                <th class="col-toggle-disb-col-amount excel-num" style="color: <?= $totalInflow < 0 ? '#dc2626' : '#059669' ?>;">
                                     <?= format_money($totalInflow) ?></th>
                                 <th class="no-print"></th>
                             </tr>
@@ -612,9 +610,7 @@ $netCashBalance = $totalInflow - $totalOutflow;
                 <input type="hidden" name="period" value="<?= e($period) ?>">
                 <input type="hidden" name="start_date" value="<?= e($startDate) ?>">
                 <input type="hidden" name="end_date" value="<?= e($endDate) ?>">
-                <input type="hidden" name="col_status" value="<?= e($colStatus) ?>">
-                <input type="hidden" name="col_district" value="<?= e($colDistrict) ?>">
-                <input type="hidden" name="col_method" value="<?= e($colMethod) ?>">
+                <input type="hidden" name="col_project" value="<?= e($colProject) ?>">
                 <input type="hidden" name="cash_district" value="<?= e($cashDistrict) ?>">
                 <input type="hidden" name="cash_status" value="<?= e($cashStatus) ?>">
 
@@ -639,7 +635,7 @@ $netCashBalance = $totalInflow - $totalOutflow;
                 </select>
 
                 <?php if ($chkPriority !== 'all' || $chkDistrict !== 'all'): ?>
-                    <a href="disbursement_report.php?period=<?= urlencode($period) ?>&start_date=<?= urlencode($startDate) ?>&end_date=<?= urlencode($endDate) ?>&col_status=<?= urlencode($colStatus) ?>&col_district=<?= urlencode($colDistrict) ?>&chk_priority=all&chk_district=all"
+                    <a href="disbursement_report.php?period=<?= urlencode($period) ?>&start_date=<?= urlencode($startDate) ?>&end_date=<?= urlencode($endDate) ?>&col_project=<?= urlencode($colProject) ?>&chk_priority=all&chk_district=all"
                         style="color: var(--color-danger); text-decoration: none; font-size: 0.75rem;">
                         &times; Reset Filter
                     </a>
@@ -832,9 +828,7 @@ $netCashBalance = $totalInflow - $totalOutflow;
                 <input type="hidden" name="period" value="<?= e($period) ?>">
                 <input type="hidden" name="start_date" value="<?= e($startDate) ?>">
                 <input type="hidden" name="end_date" value="<?= e($endDate) ?>">
-                <input type="hidden" name="col_status" value="<?= e($colStatus) ?>">
-                <input type="hidden" name="col_district" value="<?= e($colDistrict) ?>">
-                <input type="hidden" name="col_method" value="<?= e($colMethod) ?>">
+                <input type="hidden" name="col_project" value="<?= e($colProject) ?>">
                 <input type="hidden" name="chk_priority" value="<?= e($chkPriority) ?>">
                 <input type="hidden" name="chk_district" value="<?= e($chkDistrict) ?>">
 
@@ -857,7 +851,7 @@ $netCashBalance = $totalInflow - $totalOutflow;
                 </select>
 
                 <?php if ($cashStatus !== 'all' || $cashDistrict !== 'all'): ?>
-                    <a href="disbursement_report.php?period=<?= urlencode($period) ?>&start_date=<?= urlencode($startDate) ?>&end_date=<?= urlencode($endDate) ?>&col_status=<?= urlencode($colStatus) ?>&col_district=<?= urlencode($colDistrict) ?>&cash_status=all&cash_district=all"
+                    <a href="disbursement_report.php?period=<?= urlencode($period) ?>&start_date=<?= urlencode($startDate) ?>&end_date=<?= urlencode($endDate) ?>&col_project=<?= urlencode($colProject) ?>&cash_status=all&cash_district=all"
                         style="color: var(--color-danger); text-decoration: none; font-size: 0.75rem;">
                         &times; Reset Filter
                     </a>

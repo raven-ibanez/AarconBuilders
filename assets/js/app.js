@@ -1601,6 +1601,14 @@ async function refreshWorkspaceInPlace() {
             curVoucherInput.defaultValue = freshVoucherInput.value;
         }
 
+        // Sync footer modal projects catalog when projects are added/edited/deleted
+        const freshCatalog = doc.getElementById('aarconProjectsCatalog');
+        const curCatalog = document.getElementById('aarconProjectsCatalog');
+        if (freshCatalog && curCatalog) {
+            curCatalog.textContent = freshCatalog.textContent;
+            window.dispatchEvent(new CustomEvent('aarcon:projects-updated'));
+        }
+
         // Re-bind dynamic listeners on refreshed elements inside <main>
         reinitDynamicUI();
 
@@ -1652,7 +1660,11 @@ function initAjaxForms() {
         'formEditCheckDate',
         'formEditCollection',
         'formEditCheck',
-        'formEditCashRequest'
+        'formEditCashRequest',
+        'formAddProject',
+        'formEditProject',
+        'formRecordPaymentModal',
+        'formMarkReceived'
     ]);
 
     document.addEventListener('submit', async (e) => {

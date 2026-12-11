@@ -19,27 +19,32 @@ $cashDateWhere = '';
 
 if ($period === 'today') {
     $today = date('Y-m-d');
-    $collectionDateWhere = " AND collection_date = '{$today}' ";
+    $collectionDateWhere = " AND date_received = '{$today}' ";
     $checkDateWhere = " AND check_date = '{$today}' ";
     $cashDateWhere = " AND request_date = '{$today}' ";
 } elseif ($period === 'week') {
     $startOfWeek = date('Y-m-d', strtotime('monday this week'));
     $endOfWeek = date('Y-m-d', strtotime('sunday this week'));
-    $collectionDateWhere = " AND collection_date BETWEEN '{$startOfWeek}' AND '{$endOfWeek}' ";
+    $collectionDateWhere = " AND date_received BETWEEN '{$startOfWeek}' AND '{$endOfWeek}' ";
     $checkDateWhere = " AND check_date BETWEEN '{$startOfWeek}' AND '{$endOfWeek}' ";
     $cashDateWhere = " AND request_date BETWEEN '{$startOfWeek}' AND '{$endOfWeek}' ";
 } elseif ($period === 'month') {
     $startOfMonth = date('Y-m-01');
     $endOfMonth = date('Y-m-t');
-    $collectionDateWhere = " AND collection_date BETWEEN '{$startOfMonth}' AND '{$endOfMonth}' ";
+    $collectionDateWhere = " AND date_received BETWEEN '{$startOfMonth}' AND '{$endOfMonth}' ";
     $checkDateWhere = " AND check_date BETWEEN '{$startOfMonth}' AND '{$endOfMonth}' ";
     $cashDateWhere = " AND request_date BETWEEN '{$startOfMonth}' AND '{$endOfMonth}' ";
 }
 
-// 1. Total Collections (Inflow)
-$colRes = $db->query("SELECT COALESCE(SUM(amount), 0) as total, COUNT(*) as count FROM collections WHERE 1=1 {$collectionDateWhere}")->fetch();
+// 1. Total Collections (Received Inflow ONLY from unified collection_payments)
+$colRes = $db->query("SELECT COALESCE(SUM(net_collection), 0) as total, COUNT(*) as count FROM collection_payments WHERE status = 'Received' {$collectionDateWhere}")->fetch();
 $totalCollections = (float) $colRes['total'];
 $collectionsCount = (int) $colRes['count'];
+
+// 1b. Total Net Collection (Signed sum of all collection_payments.net_collection)
+$netColRes = $db->query("SELECT COALESCE(SUM(net_collection), 0) as total, COUNT(*) as count FROM collection_payments")->fetch();
+$totalNetCollection = round((float)($netColRes['total'] ?? 0), 2);
+$netCollectionCount = (int)($netColRes['count'] ?? 0);
 
 // 2. Funded Checks (Outflow)
 $chkRes = $db->query("SELECT COALESCE(SUM(amount), 0) as total, COUNT(*) as count FROM checks WHERE status = 'funded' {$checkDateWhere}")->fetch();
@@ -63,14 +68,14 @@ $pendingCashRequests = $db->query("SELECT * FROM cash_requests WHERE status = 'p
 <!-- Page Header -->
 <div class="page-header no-print">
     <div>
-        <h1 class="page-title">Financial Dashboard</h1>
+        <h1 class="page-title">Dashboard</h1>
     </div>
     <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
         <button class="btn btn-primary btn-sm" data-open-modal="modalAddCheck"
             data-modal-title="New Check &amp; Voucher" data-submit-label="Save Check &amp; Voucher">+ Check /
             Voucher</button>
         <button class="btn btn-outline btn-sm" data-open-modal="modalAddCashRequest">+ Cash Request</button>
-        <button class="btn btn-success btn-sm" data-open-modal="modalAddCollection">+ Collection</button>
+        <button type="button" class="btn btn-success btn-sm btn-open-record-payment">+ Record Payment</button>
     </div>
 </div>
 
@@ -119,27 +124,30 @@ $pendingCashRequests = $db->query("SELECT * FROM cash_requests WHERE status = 'p
     </div>
 </div>
 
-<!-- 3 Metric Cards -->
-<div class="metric-grid">
+<!-- 4 Metric Cards -->
+<div class="metric-grid" style="grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));">
     <div class="metric-card">
         <div class="metric-label">1. Collections (Inflow)</div>
         <div class="metric-amount" style="color: var(--color-success);"><?= format_money($totalCollections) ?></div>
-        <div class="metric-sub"><?= $collectionsCount ?> transaction(s) &bull; <a href="collections.php">View log</a>
-        </div>
+        <div class="metric-sub"><?= $collectionsCount ?> received &bull; <a href="cashed_report.php">Cashed report</a></div>
+    </div>
+
+    <div class="metric-card" style="border-left: 3px solid <?= $totalNetCollection < 0 ? '#dc2626' : '#0284c7' ?>;">
+        <div class="metric-label">2. NET COLLECTION</div>
+        <div class="metric-amount" style="color: <?= $totalNetCollection < 0 ? '#dc2626' : '#0369a1' ?>;"><?= format_money($totalNetCollection) ?></div>
+        <div class="metric-sub"><?= $netCollectionCount ?> record(s) &bull; <a href="record_payment.php">Record payment</a> &bull; <a href="collections.php">Projected</a></div>
     </div>
 
     <div class="metric-card">
-        <div class="metric-label">2. Funded Checks (Outflow)</div>
+        <div class="metric-label">3. Funded Checks (Outflow)</div>
         <div class="metric-amount"><?= format_money($totalFundedChecks) ?></div>
         <div class="metric-sub"><?= $fundedChecksCount ?> check(s) &bull; <a href="checks.php">View checks</a></div>
     </div>
 
     <div class="metric-card">
-        <div class="metric-label">3. Cash Expenses (Outflow)</div>
+        <div class="metric-label">4. Cash Expenses (Outflow)</div>
         <div class="metric-amount"><?= format_money($totalApprovedCash) ?></div>
-        <div class="metric-sub"><?= $approvedCashCount ?> voucher(s) &bull; <a href="cash_requests.php">View
-                vouchers</a>
-        </div>
+        <div class="metric-sub"><?= $approvedCashCount ?> voucher(s) &bull; <a href="cash_requests.php">View vouchers</a></div>
     </div>
 </div>
 
@@ -154,8 +162,7 @@ $pendingCashRequests = $db->query("SELECT * FROM cash_requests WHERE status = 'p
         <div class="card-body" style="padding: 0;">
             <?php if (empty($pendingChecks)): ?>
                 <div class="empty-state">
-                    No checks currently waiting for funding.
-                    <p>Click "+ Check" to encode signed checks.</p>
+                    No checks waiting for funding.
                 </div>
             <?php else: ?>
                 <div class="table-responsive">
@@ -219,7 +226,6 @@ $pendingCashRequests = $db->query("SELECT * FROM cash_requests WHERE status = 'p
             <?php if (empty($pendingCashRequests)): ?>
                 <div class="empty-state">
                     No pending cash requests.
-                    <p>Click "+ Cash Request" to submit petty cash requests.</p>
                 </div>
             <?php else: ?>
                 <div class="table-responsive">

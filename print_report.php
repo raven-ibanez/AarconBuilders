@@ -21,9 +21,12 @@ if (is_admin()) {
 $db = get_db();
 $currentUser = current_user();
 $type = $_GET['type'] ?? 'disbursement_report';
-$allowedTypes = ['vouchers', 'checks', 'cash_requests', 'collections', 'collection_report', 'disbursement_report'];
+$allowedTypes = ['vouchers', 'checks', 'cash_requests', 'collections', 'cashed_report', 'collection_report', 'disbursement_report'];
 if (!in_array($type, $allowedTypes, true)) {
     $type = 'disbursement_report';
+}
+if ($type === 'collection_report') {
+    $type = 'cashed_report';
 }
 
 // Default orientation: portrait fits cleanly on Short Bond Paper; user can switch to landscape in 1 click
@@ -225,89 +228,116 @@ if ($type === 'vouchers') {
         ['label' => 'Approved / Pending', 'value' => format_money($approvedSub), 'sub' => 'Pending: ' . format_money($pendingSub), 'tone' => 'green'],
     ];
 
-} elseif ($type === 'collections' || $type === 'collection_report') {
-    $isCashedOnly = ($type === 'collection_report');
-    $docTitle = $isCashedOnly ? 'Cashed Collection Report (Realized Inflow)' : 'Projected Collections Master Statement';
+} elseif ($type === 'collections') {
+    $docTitle = 'Projected Collections Master Statement';
 
-    $districtFilter = $_GET['district'] ?? 'all';
-    $statusFilter   = $isCashedOnly ? 'collected' : ($_GET['status'] ?? 'all');
-    $searchQuery    = trim($_GET['search'] ?? '');
-    $startDate      = $_GET['start_date'] ?? '';
-    $endDate        = $_GET['end_date'] ?? '';
+    $startDate   = trim($_GET['start_date'] ?? '');
+    $endDate     = trim($_GET['end_date'] ?? '');
+    $sort        = trim($_GET['sort'] ?? 'created_desc');
+    $searchQuery = trim($_GET['search'] ?? '');
 
-    $where = 'WHERE 1=1';
+    if ($startDate !== '' || $endDate !== '') {
+        $filterMeta[] = 'Date Created: ' . ($startDate ? format_date($startDate) : 'Start') . ' – ' . ($endDate ? format_date($endDate) : 'Present');
+    }
+    if ($searchQuery !== '') $filterMeta[] = "Search: \"{$searchQuery}\"";
+
+    $projData        = get_projected_collections_data($db, [
+        'search'     => $searchQuery,
+        'start_date' => $startDate,
+        'end_date'   => $endDate,
+        'sort'       => $sort,
+    ]);
+    $projectedRows   = $projData['rows'];
+    $projKpis        = $projData['kpis'];
+    $recordCount     = count($projectedRows);
+
+    $docSubtitle = !empty($filterMeta) ? implode(' • ', $filterMeta) : 'All Projects';
+    $kpis = [
+        ['label' => 'TOTAL CONTRACT AMOUNT', 'value' => format_money($projKpis['total_contract_amount']), 'sub' => $recordCount . ' project(s)', 'tone' => 'dark'],
+        ['label' => 'TOTAL NET AMOUNT', 'value' => format_money($projKpis['total_net_amount']), 'sub' => 'Net of tax / deductions', 'tone' => 'blue'],
+        ['label' => 'TOTAL AMOUNT COLLECTED', 'value' => format_money($projKpis['total_amount_collected']), 'sub' => number_format($projKpis['overall_percent_collected'], 1) . '% Collected', 'tone' => 'green'],
+        ['label' => 'TOTAL BALANCE COLLECTIBLE', 'value' => format_money($projKpis['total_balance_collectible']), 'sub' => 'Net Amount - Collected', 'tone' => 'amber'],
+    ];
+
+} elseif ($type === 'cashed_report') {
+    $docTitle = 'Cashed Collection Report (Received Only)';
+
+    $filterProject = trim((string)($_GET['project_id'] ?? ''));
+    $startDate     = trim($_GET['start_date'] ?? '');
+    $endDate       = trim($_GET['end_date'] ?? '');
+    $searchQuery   = trim($_GET['search'] ?? '');
+    $sort          = trim($_GET['sort'] ?? 'recent_desc');
+    $orderDir      = ($sort === 'recent_asc') ? 'ASC' : 'DESC';
+
+    $where  = "WHERE cp.status = 'Received'";
     $params = [];
-    if ($isCashedOnly) {
-        $where .= " AND status = 'collected'";
-        $filterMeta[] = "Realized ('collected') Only";
-    } elseif ($statusFilter !== 'all' && $statusFilter !== '') {
-        $where .= ' AND status = ?';
-        $params[] = $statusFilter;
-        $filterMeta[] = 'Status: ' . ucfirst($statusFilter);
+    if ($filterProject !== '') {
+        $where .= ' AND cp.project_id = ?';
+        $params[] = $filterProject;
+        $filterMeta[] = 'Project ID: ' . $filterProject;
     }
-    if ($districtFilter !== 'all' && $districtFilter !== '') {
-        $where .= ' AND project_district = ?';
-        $params[] = $districtFilter;
-        $filterMeta[] = 'District: ' . $districtFilter;
-    }
-    if (!empty($startDate) && !empty($endDate)) {
-        $where .= ' AND collection_date BETWEEN ? AND ?';
+    if ($startDate !== '' && validate_calendar_date($startDate)['valid']) {
+        $where .= ' AND cp.date_received >= ?';
         $params[] = $startDate;
-        $params[] = $endDate;
-        $filterMeta[] = 'Period: ' . format_date($startDate) . ' – ' . format_date($endDate);
     }
-    if (!empty($searchQuery)) {
-        $where .= ' AND (project_name LIKE ? OR client_name LIKE ? OR receipt_no LIKE ? OR reference_no LIKE ? OR contract_id LIKE ? OR notes LIKE ?)';
-        $params = array_merge($params, array_fill(0, 6, "%{$searchQuery}%"));
+    if ($endDate !== '' && validate_calendar_date($endDate)['valid']) {
+        $where .= ' AND cp.date_received <= ?';
+        $params[] = $endDate;
+    }
+    if ($startDate !== '' || $endDate !== '') {
+        $filterMeta[] = 'Date Received: ' . ($startDate ? format_date($startDate) : 'Start') . ' – ' . ($endDate ? format_date($endDate) : 'Present');
+    }
+    if ($searchQuery !== '') {
         $filterMeta[] = "Search: \"{$searchQuery}\"";
     }
 
-    $orderSql = $isCashedOnly ? 'ORDER BY collection_date ASC, id ASC' : 'ORDER BY collection_date DESC, id DESC';
-    $stmt = $db->prepare("SELECT * FROM collections {$where} {$orderSql}");
+    $stmt = $db->prepare(
+        "SELECT cp.*, p.project_name, p.contract_id, p.project_type,
+                p.contract_amount, p.net_amount AS project_net_amount,
+                p.balance_collectible AS project_balance_collectible
+         FROM collection_payments cp
+         INNER JOIN projects p ON p.project_id = cp.project_id
+         {$where}
+         ORDER BY cp.date_received {$orderDir}, cp.payment_id {$orderDir}"
+    );
     $stmt->execute($params);
-    $collectionsList = $stmt->fetchAll();
-    $recordCount = count($collectionsList);
+    $rawCashed = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-    $totContract = 0; $totNet = 0; $totCollected = 0; $totBalance = 0; $totDeduct = 0; $totNetCol = 0; $totBop = 0;
-    foreach ($collectionsList as &$c) {
-        $cContract = (float)$c['contract_amount'];
-        $cNet      = (float)($c['net_amount'] > 0 ? $c['net_amount'] : ($c['amount'] > 0 ? $c['amount'] : $cContract));
-        if ($cContract <= 0) $cContract = $cNet;
-        $cAmt      = (float)$c['amount'];
-        $cBal      = compute_balance_collectible($cNet, $cAmt);
-        $cPct      = compute_percentage_collected($cContract, $cAmt);
-        $cDeduct   = (float)($c['deduction'] ?? 0);
-        $cNetCol   = (float)($c['net_collections'] ?? 0);
-        if ($cNetCol <= 0 && $cDeduct > 0) $cNetCol = max(0, $cAmt - $cDeduct);
-        elseif ($cNetCol <= 0) $cNetCol = $cAmt;
-        $cBop      = (float)($c['billing_on_process'] ?? 0);
-        if ($cBop <= 0 && $c['status'] === 'in process') $cBop = $cAmt;
-
-        $c['_contract'] = $cContract;
-        $c['_net']      = $cNet;
-        $c['_bal']      = $cBal;
-        $c['_pct']      = $cPct;
-        $c['_deduct']   = $cDeduct;
-        $c['_netcol']   = $cNetCol;
-        $c['_bop']      = $cBop;
-
-        $totContract  += $cContract;
-        $totNet       += $cNet;
-        $totCollected += $cAmt;
-        $totBalance   += $cBal;
-        $totDeduct    += $cDeduct;
-        $totNetCol    += $cNetCol;
-        $totBop       += $cBop;
+    $cashedList = [];
+    foreach ($rawCashed as $rRow) {
+        $rRow['project_code'] = (string)$rRow['project_id'];
+        if ($searchQuery !== '') {
+            $hay = mb_strtolower(implode(' ', [
+                (string)$rRow['project_id'],
+                (string)$rRow['project_name'], (string)($rRow['contract_id'] ?? ''),
+                (string)($rRow['remarks'] ?? '')
+            ]));
+            if (mb_strpos($hay, mb_strtolower($searchQuery)) === false) continue;
+        }
+        $cashedList[] = $rRow;
     }
-    unset($c);
-    $overallPct = compute_percentage_collected($totContract, $totCollected);
+    $recordCount = count($cashedList);
 
-    $docSubtitle = !empty($filterMeta) ? implode(' • ', $filterMeta) : 'All Recorded Collections';
+    $totBop = 0.00; $totDed = 0.00; $totNetCol = 0.00;
+    $seenPids = []; $totNetProjects = 0.00; $totBalProjects = 0.00;
+    foreach ($cashedList as $pRow) {
+        $totBop    += (float)$pRow['billing_on_process'];
+        $totDed    += (float)$pRow['deductions'];
+        $totNetCol += (float)$pRow['net_collection'];
+        $pid = (string)$pRow['project_id'];
+        if (!isset($seenPids[$pid])) {
+            $seenPids[$pid] = true;
+            $totNetProjects += (float)$pRow['project_net_amount'];
+            $totBalProjects += (float)$pRow['project_balance_collectible'];
+        }
+    }
+
+    $docSubtitle = !empty($filterMeta) ? implode(' • ', $filterMeta) : 'All Received Collections';
     $kpis = [
-        ['label' => 'Gross Contract Value', 'value' => format_money($totContract), 'sub' => 'Net Amount: ' . format_money($totNet), 'tone' => 'dark'],
-        ['label' => 'Amount Collected', 'value' => format_money($totCollected), 'sub' => number_format($overallPct, 1) . '% of gross contract', 'tone' => 'green'],
-        ['label' => 'Net Collections', 'value' => format_money($totNetCol), 'sub' => 'Deductions: ' . format_money($totDeduct), 'tone' => 'blue'],
-        ['label' => 'Balance Collectible', 'value' => format_money($totBalance), 'sub' => 'Billing in Process: ' . format_money($totBop), 'tone' => 'amber'],
+        ['label' => 'TOTAL NET COLLECTION', 'value' => format_money($totNetCol), 'sub' => $recordCount . ' received entry(ies)', 'tone' => $totNetCol < 0 ? 'crimson' : 'green'],
+        ['label' => 'BILLING ON PROCESS', 'value' => format_money($totBop), 'sub' => 'Deductions: ' . format_money($totDed), 'tone' => 'dark'],
+        ['label' => 'PROJECT NET AMOUNT', 'value' => format_money($totNetProjects), 'sub' => count($seenPids) . ' distinct project(s)', 'tone' => 'blue'],
+        ['label' => 'BALANCE COLLECTIBLE', 'value' => format_money($totBalProjects), 'sub' => 'Across received projects', 'tone' => 'amber'],
     ];
 
 } else {
@@ -317,42 +347,40 @@ if ($type === 'vouchers') {
     $period       = $_GET['period'] ?? 'all';
     $startDate    = $_GET['start_date'] ?? '';
     $endDate      = $_GET['end_date'] ?? '';
-    $colStatus    = $_GET['col_status'] ?? 'all';
-    $colDistrict  = $_GET['col_district'] ?? 'all';
-    $colMethod    = $_GET['col_method'] ?? 'all';
+    $colProject   = trim((string)($_GET['col_project'] ?? ''));
     $chkPriority  = $_GET['chk_priority'] ?? 'all';
     $chkDistrict  = $_GET['chk_district'] ?? 'all';
     $cashDistrict = $_GET['cash_district'] ?? 'all';
     $cashStatus   = $_GET['cash_status'] ?? 'all';
 
-    $colWhere  = 'WHERE 1=1';
+    $colWhere  = "WHERE cp.status = 'Received'";
     $chkWhere  = "WHERE status = 'funded'";
     $cashWhere = "WHERE status IN ('approved', 'disbursed')";
 
     if ($period === 'today') {
         $today = date('Y-m-d');
-        $colWhere  .= " AND collection_date = '{$today}'";
+        $colWhere  .= " AND cp.date_received = '{$today}'";
         $chkWhere  .= " AND check_date = '{$today}'";
         $cashWhere .= " AND request_date = '{$today}'";
         $filterMeta[] = 'Period: Today (' . format_date($today) . ')';
     } elseif ($period === 'week') {
         $sw = date('Y-m-d', strtotime('monday this week'));
         $ew = date('Y-m-d', strtotime('sunday this week'));
-        $colWhere  .= " AND collection_date BETWEEN '{$sw}' AND '{$ew}'";
+        $colWhere  .= " AND cp.date_received BETWEEN '{$sw}' AND '{$ew}'";
         $chkWhere  .= " AND check_date BETWEEN '{$sw}' AND '{$ew}'";
         $cashWhere .= " AND request_date BETWEEN '{$sw}' AND '{$ew}'";
         $filterMeta[] = 'Period: This Week';
     } elseif ($period === 'month') {
         $sm = date('Y-m-01');
         $em = date('Y-m-t');
-        $colWhere  .= " AND collection_date BETWEEN '{$sm}' AND '{$em}'";
+        $colWhere  .= " AND cp.date_received BETWEEN '{$sm}' AND '{$em}'";
         $chkWhere  .= " AND check_date BETWEEN '{$sm}' AND '{$em}'";
         $cashWhere .= " AND request_date BETWEEN '{$sm}' AND '{$em}'";
         $filterMeta[] = 'Period: ' . date('F Y');
     } elseif ($period === 'custom' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $startDate) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $endDate)) {
         $qs = $db->quote($startDate);
         $qe = $db->quote($endDate);
-        $colWhere  .= " AND collection_date BETWEEN {$qs} AND {$qe}";
+        $colWhere  .= " AND cp.date_received BETWEEN {$qs} AND {$qe}";
         $chkWhere  .= " AND check_date BETWEEN {$qs} AND {$qe}";
         $cashWhere .= " AND request_date BETWEEN {$qs} AND {$qe}";
         $filterMeta[] = 'Period: ' . format_date($startDate) . ' – ' . format_date($endDate);
@@ -360,9 +388,7 @@ if ($type === 'vouchers') {
         $filterMeta[] = 'Period: All Time';
     }
 
-    if ($colStatus !== 'all' && $colStatus !== '')     $colWhere .= ' AND status = ' . $db->quote($colStatus);
-    if ($colDistrict !== 'all' && $colDistrict !== '') $colWhere .= ' AND project_district = ' . $db->quote($colDistrict);
-    if ($colMethod !== 'all' && $colMethod !== '')     $colWhere .= ' AND payment_method = ' . $db->quote($colMethod);
+    if ($colProject !== '') $colWhere .= ' AND cp.project_id = ' . $db->quote($colProject);
 
     if ($chkPriority !== 'all' && $chkPriority !== '') $chkWhere .= ' AND priority_status = ' . $db->quote($chkPriority);
     if ($chkDistrict !== 'all' && $chkDistrict !== '') $chkWhere .= ' AND project_district = ' . $db->quote($chkDistrict);
@@ -370,11 +396,17 @@ if ($type === 'vouchers') {
     if ($cashDistrict !== 'all' && $cashDistrict !== '') $cashWhere .= ' AND project_district = ' . $db->quote($cashDistrict);
     if ($cashStatus !== 'all' && $cashStatus !== '')     $cashWhere .= ' AND status = ' . $db->quote($cashStatus);
 
-    $disbCollections = $db->query("SELECT * FROM collections {$colWhere} ORDER BY collection_date ASC")->fetchAll();
+    $disbCollections = $db->query(
+        "SELECT cp.*, p.project_name, p.contract_id, p.project_type
+         FROM collection_payments cp
+         INNER JOIN projects p ON p.project_id = cp.project_id
+         {$colWhere}
+         ORDER BY cp.date_received ASC, cp.payment_id ASC"
+    )->fetchAll();
     $disbChecks      = $db->query("SELECT * FROM checks {$chkWhere} ORDER BY check_date ASC")->fetchAll();
     $disbCash        = $db->query("SELECT * FROM cash_requests {$cashWhere} ORDER BY request_date ASC")->fetchAll();
 
-    $totalInflow       = array_sum(array_column($disbCollections, 'amount'));
+    $totalInflow       = array_sum(array_column($disbCollections, 'net_collection'));
     $totalFundedChecks = array_sum(array_column($disbChecks, 'amount'));
     $totalApprovedCash = array_sum(array_column($disbCash, 'amount'));
     $totalOutflow      = $totalFundedChecks + $totalApprovedCash;
@@ -383,7 +415,7 @@ if ($type === 'vouchers') {
 
     $docSubtitle = implode(' • ', $filterMeta);
     $kpis = [
-        ['label' => '1. Total Collections (Inflow)', 'value' => format_money($totalInflow), 'sub' => count($disbCollections) . ' collection receipt(s)', 'tone' => 'green'],
+        ['label' => '1. Total Collections (Received)', 'value' => format_money($totalInflow), 'sub' => count($disbCollections) . ' received entry(ies)', 'tone' => 'green'],
         ['label' => '2. Less: Funded Cheques', 'value' => format_money($totalFundedChecks), 'sub' => count($disbChecks) . ' funded cheque(s)', 'tone' => 'crimson'],
         ['label' => '3. Less: Cash Expenses', 'value' => format_money($totalApprovedCash), 'sub' => count($disbCash) . ' approved voucher(s)', 'tone' => 'amber'],
         ['label' => 'Net Available Cash Balance', 'value' => format_money($netCashBalance), 'sub' => $netCashBalance >= 0 ? 'Positive Cash Surplus' : 'Cash Deficit', 'tone' => $netCashBalance >= 0 ? 'dark' : 'crimson'],
@@ -1256,115 +1288,140 @@ if ($type === 'vouchers') {
                 <?php endif; ?>
 
             <!-- ============================================================ -->
-            <!-- VIEW 4 & 5: COLLECTIONS & CASHED COLLECTION REPORT -->
+            <!-- VIEW 4: PROJECTED COLLECTIONS MASTER STATEMENT               -->
             <!-- ============================================================ -->
-            <?php elseif ($type === 'collections' || $type === 'collection_report'): ?>
+            <?php elseif ($type === 'collections'): ?>
                 <div class="section-bar">
-                    <span class="section-bar-title">Collections Schedule (<?= $recordCount ?> record<?= $recordCount === 1 ? '' : 's' ?>)</span>
-                    <span class="section-bar-total">Total Collected: <?= format_money($totCollected) ?> &bull; Net: <?= format_money($totNetCol) ?></span>
+                    <span class="section-bar-title">Projected Collections Master Schedule (<?= $recordCount ?> project<?= $recordCount === 1 ? '' : 's' ?>)</span>
+                    <span class="section-bar-total">Collected: <?= format_money($projKpis['total_amount_collected']) ?> (<?= number_format($projKpis['overall_percent_collected'], 1) ?>%)</span>
                 </div>
 
-                <?php if (empty($collectionsList)): ?>
-                    <div class="empty-note">No collection records found matching the active filters.</div>
+                <?php if (empty($projectedRows)): ?>
+                    <div class="empty-note">No projects found matching the active filters.</div>
                 <?php else: ?>
                     <table class="stmt-table">
                         <colgroup>
-                            <col style="width: 24%;">
-                            <col style="width: 15%;">
-                            <col style="width: 15%;">
-                            <col style="width: 16%;">
-                            <col style="width: 16%;">
+                            <col style="width: 11%;">
+                            <col style="width: 26%;">
+                            <col style="width: 11%;">
                             <col style="width: 14%;">
+                            <col style="width: 13%;">
+                            <col style="width: 13%;">
+                            <col style="width: 12%;">
                         </colgroup>
                         <thead>
                             <tr>
-                                <th>Project, Client &amp; Contract</th>
-                                <th>Dates &amp; Method</th>
-                                <th class="num">Contract / Net</th>
-                                <th class="num">Collected &amp; %</th>
-                                <th class="num">Net Col. / Balance</th>
-                                <th>Status &amp; Remarks</th>
+                                <th>PROJECT ID</th>
+                                <th>PROJECT NAME</th>
+                                <th>CONTRACT ID</th>
+                                <th class="num">CONTRACT AMOUNT</th>
+                                <th class="num">NET AMOUNT</th>
+                                <th class="num">AMOUNT COLLECTED</th>
+                                <th class="num">BALANCE / %</th>
                             </tr>
                         </thead>
                         <tbody>
-                            <?php foreach ($collectionsList as $c): ?>
+                            <?php foreach ($projectedRows as $row): ?>
                                 <tr>
+                                    <td class="mono-code"><?= e($row['project_code']) ?></td>
                                     <td>
-                                        <div class="primary-txt"><?= e($c['project_name']) ?></div>
-                                        <div class="secondary-txt">Client: <strong><?= e($c['client_name']) ?></strong></div>
-                                        <div class="secondary-txt">
-                                            <?php if (!empty($c['contract_id'])): ?>CID: <span class="mono-code"><?= e($c['contract_id']) ?></span> &bull; <?php endif; ?>
-                                            OR: <span class="mono-code"><?= e($c['receipt_no']) ?></span>
-                                        </div>
-                                        <?php if (!empty($c['project_district'])): ?>
-                                            <div class="secondary-txt"><span class="pill pill-muted"><?= e($c['project_district']) ?></span></div>
-                                        <?php endif; ?>
+                                        <div class="primary-txt"><?= e($row['project_name']) ?></div>
+                                        <div class="secondary-txt"><?= e($row['project_type']) ?> (<?= number_format((float)$row['deduction_rate'], 2) ?>%)</div>
+                                        <?= render_print_custom_fields('collections', $row['custom_fields'] ?? '') ?>
                                     </td>
-                                    <td>
-                                        <div class="primary-txt" style="font-size: 7.7pt;"><?= format_date($c['collection_date']) ?></div>
-                                        <?php if (!empty($c['expected_collection_date'])): ?>
-                                            <div class="secondary-txt">Exp: <?= format_date($c['expected_collection_date']) ?></div>
-                                        <?php endif; ?>
-                                        <div class="secondary-txt"><?= e($c['payment_method']) ?></div>
-                                        <?php if (!empty($c['reference_no'])): ?>
-                                            <div class="secondary-txt">Ref: <span class="mono-code"><?= e($c['reference_no']) ?></span></div>
-                                        <?php endif; ?>
-                                    </td>
+                                    <td class="mono-code"><?= !empty($row['contract_id']) ? e($row['contract_id']) : '&mdash;' ?></td>
+                                    <td class="num money-main"><?= format_money($row['contract_amount']) ?></td>
+                                    <td class="num money-main"><?= format_money($row['net_amount']) ?></td>
+                                    <td class="num money-main money-green"><?= format_money($row['amount_collected']) ?></td>
                                     <td class="num">
-                                        <div class="money-main"><?= format_money($c['_contract']) ?></div>
-                                        <div class="money-sub">Net: <?= format_money($c['_net']) ?></div>
-                                    </td>
-                                    <td class="num">
-                                        <div class="money-main money-green"><?= format_money($c['amount']) ?></div>
-                                        <div class="money-sub"><?= number_format($c['_pct'], 1) ?>% collected</div>
-                                        <?php if ($c['_deduct'] > 0): ?>
-                                            <div class="money-sub">Ded: <?= format_money($c['_deduct']) ?></div>
-                                        <?php endif; ?>
-                                    </td>
-                                    <td class="num">
-                                        <div class="money-main money-red"><?= format_money($c['_netcol']) ?></div>
-                                        <div class="money-sub money-amber">Bal: <?= format_money($c['_bal']) ?></div>
-                                        <?php if ($c['_bop'] > 0): ?>
-                                            <div class="money-sub">BOP: <?= format_money($c['_bop']) ?></div>
-                                        <?php endif; ?>
-                                    </td>
-                                    <td>
-                                        <?php if ($c['status'] === 'collected'): ?>
-                                            <span class="pill pill-green">Collected</span>
-                                        <?php else: ?>
-                                            <span class="pill pill-amber">In Process</span>
-                                        <?php endif; ?>
-                                        <?php if (!empty($c['notes'])): ?>
-                                            <div class="secondary-txt"><?= e($c['notes']) ?></div>
-                                        <?php endif; ?>
-                                        <?= render_print_custom_fields('collections', $c['custom_fields'] ?? '') ?>
+                                        <div class="money-main <?= !empty($row['is_fully_collected']) ? 'money-green' : 'money-amber' ?>"><?= format_money($row['balance_collectible']) ?></div>
+                                        <div class="money-sub"><?= number_format((float)$row['percent_collected'], 1) ?>%</div>
                                     </td>
                                 </tr>
                             <?php endforeach; ?>
                         </tbody>
                         <tfoot>
                             <tr>
-                                <td colspan="2" style="text-transform: uppercase;">Grand Totals (<?= $recordCount ?> record<?= $recordCount === 1 ? '' : 's' ?>)</td>
+                                <td colspan="3" style="text-transform: uppercase;">TOTAL (<?= $recordCount ?> Projects)</td>
+                                <td class="num"><?= format_money($projKpis['total_contract_amount']) ?></td>
+                                <td class="num"><?= format_money($projKpis['total_net_amount']) ?></td>
+                                <td class="num money-green"><?= format_money($projKpis['total_amount_collected']) ?></td>
+                                <td class="num money-amber">
+                                    <div><?= format_money($projKpis['total_balance_collectible']) ?></div>
+                                    <div class="money-sub"><?= number_format((float)$projKpis['overall_percent_collected'], 1) ?>%</div>
+                                </td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                <?php endif; ?>
+
+            <!-- ============================================================ -->
+            <!-- VIEW 5: CASHED COLLECTION REPORT (STATUS = 'Received' ONLY)  -->
+            <!-- ============================================================ -->
+            <?php elseif ($type === 'cashed_report'): ?>
+                <div class="section-bar">
+                    <span class="section-bar-title">Cashed Collections Statement &mdash; Received Only (<?= $recordCount ?> entr<?= $recordCount === 1 ? 'y' : 'ies' ?>)</span>
+                    <span class="section-bar-total <?= $totNetCol < 0 ? 'money-red' : 'money-green' ?>">TOTAL NET COLLECTION: <?= format_money($totNetCol) ?></span>
+                </div>
+
+                <?php if (empty($cashedList)): ?>
+                    <div class="empty-note">No received collections found matching the active filters.</div>
+                <?php else: ?>
+                    <table class="stmt-table">
+                        <colgroup>
+                            <col style="width: 12%;">
+                            <col style="width: 12%;">
+                            <col style="width: 26%;">
+                            <col style="width: 16%;">
+                            <col style="width: 17%;">
+                            <col style="width: 17%;">
+                        </colgroup>
+                        <thead>
+                            <tr>
+                                <th>PROJECT ID</th>
+                                <th>Date Received</th>
+                                <th>PROJECT NAME &amp; CONTRACT ID</th>
+                                <th>REMARKS</th>
+                                <th class="num">BILLING / DEDUCTIONS</th>
+                                <th class="num">NET COLLECTION</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($cashedList as $pay): ?>
+                                <?php $netVal = round((float)$pay['net_collection'], 2); ?>
+                                <tr>
+                                    <td class="mono-code"><?= e($pay['project_code']) ?></td>
+                                    <td class="mono-code"><?= format_date($pay['date_received']) ?></td>
+                                    <td>
+                                        <div class="primary-txt"><?= e($pay['project_name']) ?></div>
+                                        <?php if (!empty($pay['contract_id'])): ?>
+                                            <div class="secondary-txt">Contract ID: <span class="mono-code"><?= e($pay['contract_id']) ?></span></div>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td>
+                                        <div><?= !empty($pay['remarks']) ? e($pay['remarks']) : '&mdash;' ?></div>
+                                        <div class="secondary-txt">Bal: <?= format_money($pay['project_balance_collectible']) ?></div>
+                                    </td>
+                                    <td class="num">
+                                        <div class="money-main"><?= format_money($pay['billing_on_process']) ?></div>
+                                        <?php if ((float)$pay['deductions'] > 0): ?>
+                                            <div class="money-sub">Ded: <?= format_money($pay['deductions']) ?></div>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td class="num money-main <?= $netVal < 0 ? 'money-red' : 'money-green' ?>"><?= format_money($netVal) ?></td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                        <tfoot>
+                            <tr>
+                                <td colspan="4" style="text-transform: uppercase;">GRAND TOTAL (<?= $recordCount ?> RECEIVED)</td>
                                 <td class="num">
-                                    <div><?= format_money($totContract) ?></div>
-                                    <div class="money-sub">Net: <?= format_money($totNet) ?></div>
-                                </td>
-                                <td class="num money-green">
-                                    <div><?= format_money($totCollected) ?></div>
-                                    <div class="money-sub"><?= number_format($overallPct, 1) ?>% overall</div>
-                                </td>
-                                <td class="num money-red">
-                                    <div><?= format_money($totNetCol) ?></div>
-                                    <div class="money-sub money-amber">Bal: <?= format_money($totBalance) ?></div>
-                                </td>
-                                <td class="num">
-                                    <?php if ($totDeduct > 0): ?>
-                                        <div class="money-sub">Ded: <?= format_money($totDeduct) ?></div>
-                                    <?php endif; ?>
-                                    <?php if ($totBop > 0): ?>
-                                        <div class="money-sub">BOP: <?= format_money($totBop) ?></div>
+                                    <div><?= format_money($totBop) ?></div>
+                                    <?php if ($totDed > 0): ?>
+                                        <div class="money-sub">Ded: <?= format_money($totDed) ?></div>
                                     <?php endif; ?>
                                 </td>
+                                <td class="num <?= $totNetCol < 0 ? 'money-red' : 'money-green' ?>"><?= format_money($totNetCol) ?></td>
                             </tr>
                         </tfoot>
                     </table>
@@ -1375,60 +1432,55 @@ if ($type === 'vouchers') {
             <!-- ============================================================ -->
             <?php else: ?>
 
-                <!-- Section 1: Inflow Collections -->
+                <!-- Section 1: Inflow Collections (Received Only) -->
                 <div class="section-bar">
-                    <span class="section-bar-title">1. Inflow: Collections (<?= count($disbCollections) ?>)</span>
+                    <span class="section-bar-title">1. Inflow: Received Collections (<?= count($disbCollections) ?>)</span>
                     <span class="section-bar-total money-green">Subtotal: <?= format_money($totalInflow) ?></span>
                 </div>
                 <?php if (empty($disbCollections)): ?>
-                    <div class="empty-note">No collections recorded for this period.</div>
+                    <div class="empty-note">No received collections recorded for this period.</div>
                 <?php else: ?>
                     <table class="stmt-table">
                         <colgroup>
                             <col style="width: 14%;">
-                            <col style="width: 17%;">
-                            <col style="width: 24%;">
-                            <col style="width: 29%;">
-                            <col style="width: 16%;">
+                            <col style="width: 15%;">
+                            <col style="width: 31%;">
+                            <col style="width: 22%;">
+                            <col style="width: 18%;">
                         </colgroup>
                         <thead>
                             <tr>
-                                <th>Date</th>
-                                <th>OR / Receipt #</th>
-                                <th>Client &amp; Method</th>
-                                <th>Project &amp; Status</th>
-                                <th class="num">Amount</th>
+                                <th>Date Received</th>
+                                <th>PROJECT ID</th>
+                                <th>PROJECT NAME &amp; CONTRACT ID</th>
+                                <th>REMARKS</th>
+                                <th class="num">NET COLLECTION</th>
                             </tr>
                         </thead>
                         <tbody>
                             <?php foreach ($disbCollections as $col): ?>
+                                <?php $colCode = (string)$col['project_id']; $colNet = round((float)$col['net_collection'], 2); ?>
                                 <tr>
-                                    <td class="mono-code"><?= format_date($col['collection_date']) ?></td>
+                                    <td class="mono-code"><?= format_date($col['date_received']) ?></td>
+                                    <td class="mono-code"><?= e($colCode) ?></td>
                                     <td>
-                                        <div class="mono-code"><?= e($col['receipt_no']) ?></div>
+                                        <div class="primary-txt" style="font-size: 7.8pt;"><?= e($col['project_name']) ?></div>
                                         <?php if (!empty($col['contract_id'])): ?>
-                                            <div class="secondary-txt">CID: <?= e($col['contract_id']) ?></div>
+                                            <div class="secondary-txt">Contract ID: <span class="mono-code"><?= e($col['contract_id']) ?></span></div>
                                         <?php endif; ?>
                                     </td>
                                     <td>
-                                        <div class="primary-txt"><?= e($col['client_name']) ?></div>
-                                        <div class="secondary-txt"><?= e($col['payment_method']) ?></div>
+                                        <div class="primary-txt"><?= !empty($col['remarks']) ? e($col['remarks']) : '&mdash;' ?></div>
+                                        <div class="secondary-txt"><span class="pill pill-green">Received</span></div>
                                     </td>
-                                    <td>
-                                        <div class="primary-txt" style="font-size: 7.8pt;"><?= e($col['project_name']) ?></div>
-                                        <div class="secondary-txt">
-                                            <?php if (!empty($col['project_district'])): ?><span class="pill pill-muted"><?= e($col['project_district']) ?></span> <?php endif; ?>
-                                            <span class="pill <?= $col['status'] === 'collected' ? 'pill-green' : 'pill-amber' ?>"><?= e(ucfirst($col['status'])) ?></span>
-                                        </div>
-                                    </td>
-                                    <td class="num money-main money-green"><?= format_money($col['amount']) ?></td>
+                                    <td class="num money-main <?= $colNet < 0 ? 'money-red' : 'money-green' ?>"><?= format_money($colNet) ?></td>
                                 </tr>
                             <?php endforeach; ?>
                         </tbody>
                         <tfoot>
                             <tr>
-                                <td colspan="4" class="num" style="text-transform: uppercase;">Total Collections (Inflow):</td>
-                                <td class="num money-green"><?= format_money($totalInflow) ?></td>
+                                <td colspan="4" class="num" style="text-transform: uppercase;">Total Collections (Received Inflow):</td>
+                                <td class="num <?= $totalInflow < 0 ? 'money-red' : 'money-green' ?>"><?= format_money($totalInflow) ?></td>
                             </tr>
                         </tfoot>
                     </table>

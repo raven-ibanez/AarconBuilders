@@ -165,10 +165,20 @@ if ($currentUser) {
                                 <path d="M3 5v14a2 2 0 0 0 2 2h16v-5"></path>
                                 <path d="M18 12a2 2 0 0 0 0 4h4v-4z"></path>
                             </svg>
-                            <span>Collections</span>
+                            <span>Projected Collections</span>
                         </a>
-                        <a href="collection_report.php"
-                            class="sidebar-link <?= $currentPage === 'collection_report.php' ? 'active' : '' ?>">
+                        <a href="record_payment.php"
+                            class="sidebar-link <?= $currentPage === 'record_payment.php' ? 'active' : '' ?>">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="1" y="4" width="22" height="16" rx="2" ry="2"></rect>
+                                <line x1="1" y1="10" x2="23" y2="10"></line>
+                                <path d="M12 15h6"></path>
+                            </svg>
+                            <span>Record Payment</span>
+                        </a>
+                        <a href="cashed_report.php"
+                            class="sidebar-link <?= in_array($currentPage, ['cashed_report.php', 'collection_report.php'], true) ? 'active' : '' ?>">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                                 stroke-linecap="round" stroke-linejoin="round">
                                 <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>

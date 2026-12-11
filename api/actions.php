@@ -5,6 +5,7 @@
 
 require_once __DIR__ . '/../config/config.php';
 require_once __DIR__ . '/../config/db.php';
+require_once __DIR__ . '/../includes/collections_actions.php';
 
 // Ensure request is POST
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -30,10 +31,13 @@ if ($rawJson) {
 $action = $_POST['action'] ?? '';
 $redirectUrl = $_POST['redirect_url'] ?? $_SERVER['HTTP_REFERER'] ?? '../index.php';
 
-function respond($success, $message, $data = [], $redirectUrl = null) {
+function respond($success, $message, $data = [], $redirectUrl = null, $httpStatus = 200) {
     global $isAjax;
 
     if ($isAjax) {
+        if ($httpStatus !== 200) {
+            http_response_code((int)$httpStatus);
+        }
         header('Content-Type: application/json');
         echo json_encode(array_merge([
             'success' => $success,
@@ -59,11 +63,18 @@ try {
         'mark_voucher_reviewed', 'batch_review_vouchers', 'add_cash_request', 'approve_cash_request',
         'reject_cash_request', 'delete_cash_request', 'edit_cash_request', 'add_collection',
         'edit_collection', 'delete_collection', 'update_collection_status', 'update_check_priority',
-        'review_voucher', 'cancel_check', 'inline_update_cell'
+        'review_voucher', 'cancel_check', 'inline_update_cell',
+        // Unified 2-Table Project-ID-Centric Collections & Payments Actions
+        'add_project', 'edit_project', 'delete_project',
+        'add_payment', 'edit_payment', 'mark_received', 'delete_payment'
     ];
 
+    if (!in_array($action, ['login', 'logout'], true) && !is_logged_in()) {
+        respond(false, 'Authentication required. Please sign in to continue.', [], '../login.php', 401);
+    }
+
     if (is_admin() && in_array($action, $accountingActions)) {
-        respond(false, 'Access restricted: Administrator role is restricted to system administration and cannot perform accounting operations.', [], '../admin.php');
+        respond(false, 'Access restricted: Administrator role is restricted to system administration and cannot perform accounting operations.', [], '../admin.php', 403);
     }
 
     switch ($action) {
@@ -665,24 +676,49 @@ try {
             break;
 
         // ==========================================
+        // MODULE 3: UNIFIED 2-TABLE PROJECTS & PAYMENTS ACTIONS
+        // (Delegated to includes/collections_actions.php)
+        // ==========================================
+        case 'add_project':
+        case 'edit_project':
+        case 'delete_project':
+        case 'add_payment':
+        case 'edit_payment':
+        case 'mark_received':
+        case 'delete_payment':
+            handle_collections_v2_action($db, $action, $redirectUrl);
+            break;
+
+        // ==========================================
         // EXCEL-STYLE INLINE SINGLE-CELL UPDATE
         // ==========================================
         case 'inline_update_cell':
             if (!is_logged_in() || is_admin()) {
-                respond(false, 'Finance Officer authentication required.', [], $redirectUrl);
+                respond(false, 'Finance Officer authentication required.', [], $redirectUrl, 403);
             }
 
-            $module   = trim($_POST['module'] ?? '');
-            $recordId = intval($_POST['record_id'] ?? 0);
-            $field    = trim($_POST['field'] ?? '');
-            $rawValue = $_POST['value'] ?? '';
-            $value    = is_string($rawValue) ? trim($rawValue) : '';
+            $module      = trim($_POST['module'] ?? '');
+            $recordIdRaw = trim((string)($_POST['record_id'] ?? ''));
+            $recordId    = intval($recordIdRaw);
+            $field       = trim($_POST['field'] ?? '');
+            $rawValue    = $_POST['value'] ?? '';
+            $value       = is_string($rawValue) ? trim($rawValue) : '';
 
-            if (!in_array($module, ['checks', 'cash_requests', 'collections'], true) || $recordId <= 0 || $field === '') {
-                respond(false, 'Invalid cell update request.', [], $redirectUrl);
+            $allowedModules = ['checks', 'cash_requests', 'collections', 'projects', 'collection_payments'];
+            if (!in_array($module, $allowedModules, true) || $field === '') {
+                respond(false, 'Invalid cell update request.', [], $redirectUrl, 422);
             }
 
-            // Fetch existing record
+            if ($module === 'projects' || $module === 'collection_payments') {
+                handle_inline_collections_v2_cell($db, $module, $recordIdRaw, $field, $value, $redirectUrl);
+                break;
+            }
+
+            if ($recordId <= 0) {
+                respond(false, 'Invalid cell update request.', [], $redirectUrl, 422);
+            }
+
+            // Fetch existing record (checks, cash_requests, legacy collections)
             $stmt = $db->prepare("SELECT * FROM {$module} WHERE id = ?");
             $stmt->execute([$recordId]);
             $row = $stmt->fetch();
@@ -1402,7 +1438,7 @@ try {
                     $db->exec('VACUUM');
                     $db->exec('ANALYZE');
                 } else {
-                    $db->exec('OPTIMIZE TABLE checks, cash_requests, collections, users, system_settings, audit_logs');
+                    $db->exec('OPTIMIZE TABLE checks, cash_requests, collections, projects, collection_payments, users, system_settings, audit_logs');
                 }
 
                 $adminUser = current_user();
@@ -1524,17 +1560,30 @@ try {
 
             try {
                 $deletedCounts = [];
+                $tablesToResetSeq = [];
                 $db->beginTransaction();
 
                 foreach ($selectedModules as $table) {
-                    $deletedCounts[$table] = (int)$db->query("SELECT COUNT(*) FROM {$table}")->fetchColumn();
-                    $db->exec("DELETE FROM {$table}");
+                    if ($table === 'collections') {
+                        $payCnt  = (int)$db->query('SELECT COUNT(*) FROM collection_payments')->fetchColumn();
+                        $projCnt = (int)$db->query('SELECT COUNT(*) FROM projects')->fetchColumn();
+                        $deletedCounts['collections'] = $projCnt + $payCnt;
+                        // Delete in FK-safe child-to-parent order (collection_payments -> projects)
+                        $db->exec('DELETE FROM collection_payments');
+                        $db->exec('DELETE FROM projects');
+                        $db->exec('DELETE FROM collections');
+                        $tablesToResetSeq = array_merge($tablesToResetSeq, ['collection_payments', 'projects', 'collections']);
+                    } else {
+                        $deletedCounts[$table] = (int)$db->query("SELECT COUNT(*) FROM {$table}")->fetchColumn();
+                        $db->exec("DELETE FROM {$table}");
+                        $tablesToResetSeq[] = $table;
+                    }
                 }
 
                 // Reset SQLite autoincrement sequences for cleared tables
-                if (DB_DRIVER === 'sqlite') {
+                if (DB_DRIVER === 'sqlite' && !empty($tablesToResetSeq)) {
                     try {
-                        $quotedTables = implode(', ', array_map(fn($t) => $db->quote($t), $selectedModules));
+                        $quotedTables = implode(', ', array_map(fn($t) => $db->quote($t), $tablesToResetSeq));
                         $db->exec("DELETE FROM sqlite_sequence WHERE name IN ({$quotedTables})");
                     } catch (Exception $seqEx) {
                         // Ignore if sqlite_sequence does not exist

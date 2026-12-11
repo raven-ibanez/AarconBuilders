@@ -56,7 +56,9 @@ $totalCmsFields = count($cmsFields);
 // 7. Finance Officer Data Counts (for Admin Data Reset overview)
 $financeChecksCount      = (int)$db->query("SELECT COUNT(*) FROM checks")->fetchColumn();
 $financeCashCount        = (int)$db->query("SELECT COUNT(*) FROM cash_requests")->fetchColumn();
-$financeCollectionsCount = (int)$db->query("SELECT COUNT(*) FROM collections")->fetchColumn();
+$financeProjectsCount    = (int)$db->query("SELECT COUNT(*) FROM projects")->fetchColumn();
+$financePaymentsCount    = (int)$db->query("SELECT COUNT(*) FROM collection_payments")->fetchColumn();
+$financeCollectionsCount = $financeProjectsCount + $financePaymentsCount;
 $financeTotalRecords     = $financeChecksCount + $financeCashCount + $financeCollectionsCount;
 $isDefaultResetPass      = is_default_finance_reset_password();
 

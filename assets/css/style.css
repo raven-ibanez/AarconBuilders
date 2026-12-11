@@ -536,10 +536,12 @@ a:hover {
 /* Main Content Container */
 .main-wrapper {
     flex: 1;
+    min-width: 0;
     width: 100%;
     max-width: 1600px;
     margin: 0 auto;
     padding: 1.75rem 2rem 3.5rem;
+    box-sizing: border-box;
 }
 
 /* ======================================================== */
@@ -830,6 +832,9 @@ a:hover {
     background: #ffffff;
     box-shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.06), 0 2px 6px -1px rgba(15, 23, 42, 0.03);
     overflow: visible;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
     margin-bottom: 2rem;
     transition: box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease;
     position: relative;
@@ -917,28 +922,51 @@ a:hover {
 }
 
 .excel-sheet-card .table-responsive {
-    border-radius: 0;
+    width: 100%;
+    max-width: 100%;
+    border-radius: 0 0 13px 13px;
     overflow-x: auto;
+    overflow-y: visible;
+    scrollbar-width: thin;
+    scrollbar-color: #94a3b8 #f1f5f9;
+    -webkit-overflow-scrolling: touch;
 }
 
-/* Slim Custom Scrollbar for Excel Spreadsheet */
+/* Clearly Visible Custom Horizontal Scrollbar Anchored to Table Card */
 .table-responsive::-webkit-scrollbar {
-    height: 7px;
-    width: 7px;
+    height: 10px;
+    width: 8px;
 }
 
 .table-responsive::-webkit-scrollbar-track {
     background: #f1f5f9;
+    border-top: 1px solid #e2e8f0;
+    border-radius: 0 0 13px 13px;
 }
 
 .table-responsive::-webkit-scrollbar-thumb {
-    background: #cbd5e1;
-    border-radius: 4px;
+    background: #94a3b8;
+    border-radius: 5px;
+    border: 2px solid #f1f5f9;
     transition: background 0.15s ease;
 }
 
 .table-responsive::-webkit-scrollbar-thumb:hover {
     background: #dc2626;
+}
+
+.excel-sheet-card .excel-table th:first-child,
+.excel-sheet-card .excel-table td:first-child,
+.excel-sheet-card .excel-table tfoot th:first-child,
+.excel-sheet-card .excel-table tfoot td:first-child {
+    border-left: none;
+}
+
+.excel-sheet-card .excel-table th:last-child,
+.excel-sheet-card .excel-table td:last-child,
+.excel-sheet-card .excel-table tfoot th:last-child,
+.excel-sheet-card .excel-table tfoot td:last-child {
+    border-right: none;
 }
 
 .excel-table {
@@ -1078,6 +1106,24 @@ a:hover {
     color: #dc2626 !important;
     font-size: 0.90rem;
     font-weight: 800;
+}
+
+.excel-table tfoot .excel-num.tfoot-blue {
+    color: #0369a1 !important;
+}
+
+.excel-table tfoot .excel-num.tfoot-green {
+    color: #15803d !important;
+}
+
+.tfoot-sub-label {
+    font-family: var(--font-sans, inherit);
+    font-size: 0.62rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #64748b;
+    margin-bottom: 2px;
 }
 
 .excel-mono {
@@ -1389,6 +1435,471 @@ a:hover {
     background: rgba(220, 38, 38, 0.08);
     color: #dc2626;
     border: 1px solid rgba(220, 38, 38, 0.2);
+}
+
+.badge-submission {
+    background: rgba(100, 116, 139, 0.1);
+    color: #475569;
+    border: 1px solid rgba(100, 116, 139, 0.22);
+}
+
+.badge-processing {
+    background: rgba(37, 99, 235, 0.1);
+    color: #1d4ed8;
+    border: 1px solid rgba(37, 99, 235, 0.22);
+}
+
+.badge-check-release {
+    background: rgba(124, 58, 237, 0.1);
+    color: #6d28d9;
+    border: 1px solid rgba(124, 58, 237, 0.24);
+    font-weight: 700;
+}
+
+.badge-partial {
+    background: rgba(245, 158, 11, 0.14);
+    color: #b45309;
+    border: 1px solid rgba(245, 158, 11, 0.3);
+    font-weight: 700;
+}
+
+.badge-overcollected {
+    background: rgba(220, 38, 38, 0.1);
+    color: #b91c1c;
+    border: 1px solid rgba(220, 38, 38, 0.25);
+    font-weight: 700;
+}
+
+/* Record Payment Split Layout & Contract Lookup Card */
+.payment-entry-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.95fr);
+    gap: 1.25rem;
+    align-items: start;
+    margin-bottom: 1.5rem;
+}
+
+@media (max-width: 1024px) {
+    .payment-entry-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.contract-summary-panel {
+    background: rgba(255, 255, 255, 0.82);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    border-radius: 16px;
+    padding: 1.25rem;
+    box-shadow: 0 4px 20px rgba(15, 23, 42, 0.04);
+}
+
+.contract-stat-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0.65rem;
+    margin: 0.85rem 0;
+}
+
+.contract-stat-box {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 0.65rem 0.8rem;
+}
+
+.contract-stat-label {
+    font-size: 0.68rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #64748b;
+}
+
+.contract-stat-value {
+    font-family: var(--font-mono);
+    font-size: 1rem;
+    font-weight: 800;
+    color: #0f172a;
+    margin-top: 2px;
+}
+
+.progress-track {
+    width: 100%;
+    height: 7px;
+    background: #e2e8f0;
+    border-radius: 999px;
+    overflow: hidden;
+    margin: 0.5rem 0 0.25rem;
+}
+
+.progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #16a34a, #22c55e);
+    border-radius: 999px;
+    transition: width 0.25s ease;
+}
+
+.progress-fill.over-limit {
+    background: linear-gradient(90deg, #dc2626, #f59e0b);
+}
+
+.over-collection-warning {
+    background: #fef2f2;
+    border: 1.5px solid #ef4444;
+    border-radius: 12px;
+    padding: 0.9rem 1rem;
+    color: #991b1b;
+    margin-top: 0.5rem;
+}
+
+.sync-impact-box {
+    background: rgba(16, 185, 129, 0.05);
+    border: 1px solid rgba(16, 185, 129, 0.22);
+    border-radius: 12px;
+    padding: 0.85rem 1rem;
+    margin-top: 0.85rem;
+    font-size: 0.82rem;
+}
+
+.sync-impact-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0.25rem 0;
+    border-bottom: 1px dashed rgba(15, 23, 42, 0.08);
+}
+
+.sync-impact-row:last-child {
+    border-bottom: none;
+}
+
+.billing-quick-chip {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 0.7rem;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    margin-bottom: 0.45rem;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    font-size: 0.78rem;
+}
+
+.billing-quick-chip:hover,
+.billing-quick-chip.selected {
+    border-color: #dc2626;
+    background: #fef2f2;
+}
+
+.modal-dialog.modal-lg {
+    max-width: 820px;
+}
+
+/* Tax Mode Segmented Control inside Project Modal */
+.tax-mode-toggle {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+    background: rgba(15, 23, 42, 0.06);
+    padding: 4px;
+    border-radius: 11px;
+    border: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.tax-mode-btn {
+    border: none;
+    background: transparent;
+    color: #475569;
+    font-size: 0.78rem;
+    font-weight: 600;
+    padding: 0.45rem 0.5rem;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all 0.16s ease;
+    text-align: center;
+}
+
+.tax-mode-btn:hover {
+    color: #0f172a;
+}
+
+.tax-mode-btn.active {
+    background: #ffffff;
+    color: #dc2626;
+    font-weight: 700;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.1);
+}
+
+/* Inline Project Summary Strip inside Record Payment Modal */
+.project-summary-strip {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0.5rem;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 0.65rem 0.75rem;
+    margin-top: 0.55rem;
+}
+
+@media (max-width: 640px) {
+    .project-summary-strip {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+
+.project-summary-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.project-summary-cell span {
+    font-size: 0.64rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #64748b;
+}
+
+.project-summary-cell strong {
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    font-weight: 800;
+    color: #0f172a;
+}
+
+.neg-net-notice {
+    background: #fffbeb;
+    border: 1.5px solid #f59e0b;
+    color: #92400e;
+    border-radius: 10px;
+    padding: 0.6rem 0.8rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+    margin-top: 0.45rem;
+}
+
+.soft-date-warning {
+    color: #b45309;
+    font-size: 0.72rem;
+    font-weight: 600;
+    margin-top: 3px;
+}
+
+.inline-field-error {
+    color: #dc2626;
+    font-size: 0.74rem;
+    font-weight: 700;
+    margin-top: 4px;
+}
+
+.project-id-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7.5px;
+    background: #eff6ff;
+    color: #1d4ed8;
+    border: 1px solid #bfdbfe;
+    border-radius: 6px;
+    font-family: var(--font-mono);
+    font-weight: 800;
+    font-size: 0.76rem;
+    letter-spacing: 0.02em;
+    text-decoration: none;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.project-id-badge:hover {
+    background: #dbeafe;
+    color: #1e40af;
+    border-color: #93c5fd;
+}
+
+.date-received-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    background: rgba(22, 163, 74, 0.1);
+    color: #15803d;
+    border: 1px solid rgba(22, 163, 74, 0.24);
+    border-radius: 6px;
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    font-weight: 700;
+}
+
+.expected-date-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    background: rgba(100, 116, 139, 0.08);
+    color: #475569;
+    border: 1px solid rgba(100, 116, 139, 0.2);
+    border-radius: 6px;
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    font-weight: 600;
+}
+
+/* Searchable Project Dropdown Combobox */
+.aarcon-combobox {
+    position: relative;
+    width: 100%;
+}
+
+.combobox-control {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.combobox-input {
+    width: 100%;
+    padding-right: 54px !important;
+    font-weight: 600;
+    cursor: text;
+}
+
+.combobox-clear,
+.combobox-chevron {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    background: transparent;
+    border: none;
+    color: #64748b;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4px;
+    border-radius: 6px;
+    transition: color 0.15s ease, background 0.15s ease;
+}
+
+.combobox-clear {
+    right: 30px;
+    font-size: 1.05rem;
+    line-height: 1;
+    width: 22px;
+    height: 22px;
+}
+
+.combobox-clear:hover {
+    color: #dc2626;
+    background: rgba(220, 38, 38, 0.08);
+}
+
+.combobox-chevron {
+    right: 6px;
+    width: 24px;
+    height: 24px;
+}
+
+.combobox-chevron:hover {
+    color: #0f172a;
+    background: rgba(15, 23, 42, 0.05);
+}
+
+.aarcon-combobox.open .combobox-chevron svg {
+    transform: rotate(180deg);
+}
+
+.combobox-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    z-index: 2500;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    box-shadow: 0 12px 28px -4px rgba(15, 23, 42, 0.16), 0 4px 10px -2px rgba(15, 23, 42, 0.08);
+    max-height: 250px;
+    overflow-y: auto;
+    padding: 4px;
+    display: none;
+}
+
+.aarcon-combobox.open .combobox-menu {
+    display: block;
+}
+
+.combobox-option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    padding: 0.5rem 0.7rem;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: background 0.12s ease;
+}
+
+.combobox-option:hover,
+.combobox-option.active {
+    background: #f1f5f9;
+}
+
+.combobox-option.selected {
+    background: #fef2f2;
+}
+
+.combobox-option-main {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    min-width: 0;
+    flex-wrap: wrap;
+}
+
+.combobox-option-id {
+    font-family: var(--font-mono);
+    font-weight: 800;
+    font-size: 0.75rem;
+    color: #1d4ed8;
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    border-radius: 5px;
+    padding: 1px 6px;
+    white-space: nowrap;
+}
+
+.combobox-option-name {
+    font-weight: 700;
+    font-size: 0.81rem;
+    color: #0f172a;
+}
+
+.combobox-option-sub {
+    font-family: var(--font-mono);
+    font-size: 0.71rem;
+    color: #64748b;
+    white-space: nowrap;
+}
+
+.combobox-empty {
+    padding: 0.85rem 0.75rem;
+    text-align: center;
+    font-size: 0.8rem;
+    color: #64748b;
+}
+
+.excel-actions {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    white-space: nowrap;
 }
 
 .badge-admin {

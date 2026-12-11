@@ -37,12 +37,44 @@
     $paymentMethodsList = get_payment_methods();
     $priorityStatusesList = get_priority_statuses();
     $voucherSuggestions = [];
+    $footerProjectsList = [];
     try {
         $voucherSuggestions = $footerDb->query("SELECT voucher_no, requested_by, amount FROM cash_requests ORDER BY id DESC LIMIT 50")->fetchAll();
+        $footerProjectsList = $footerDb->query("SELECT project_id, project_name, contract_id, project_type, contract_amount, deductions, net_amount, amount_collected, balance_collectible, percent_collected FROM projects ORDER BY created_at DESC, project_id ASC")->fetchAll();
     } catch (Exception $e) {
         // Fallback
     }
+    $paymentStatusesList = get_payment_statuses();
+    $todayIso            = date('Y-m-d');
+    $footerProjectsCatalog = [];
+    foreach ($footerProjectsList as $fp) {
+        $footerProjectsCatalog[] = [
+            'project_id'          => (string)$fp['project_id'],
+            'project_name'        => (string)$fp['project_name'],
+            'contract_id'         => (string)($fp['contract_id'] ?? ''),
+            'project_type'        => (string)($fp['project_type'] ?? 'Public'),
+            'contract_amount'     => round((float)$fp['contract_amount'], 2),
+            'deductions'          => round((float)$fp['deductions'], 2),
+            'net_amount'          => round((float)$fp['net_amount'], 2),
+            'amount_collected'    => round((float)$fp['amount_collected'], 2),
+            'balance_collectible' => round((float)$fp['balance_collectible'], 2),
+            'percent_collected'   => round((float)$fp['percent_collected'], 2),
+        ];
+    }
     ?>
+
+    <script type="application/json" id="aarconProjectsCatalog"><?= json_encode($footerProjectsCatalog, JSON_UNESCAPED_UNICODE) ?></script>
+
+    <!-- Datalist for Remarks / Billing Stage -->
+    <datalist id="paymentRemarksDatalist">
+        <option value="1st Partial 25%"></option>
+        <option value="2nd Partial 50%"></option>
+        <option value="2nd and Final"></option>
+        <option value="Final Billing"></option>
+        <option value="Retention"></option>
+        <option value="AP 15%"></option>
+        <option value="Variation Order"></option>
+    </datalist>
 
     <!-- Expense Categories Datalist for autocomplete -->
     <datalist id="expenseCategoriesDatalist">
@@ -396,367 +428,393 @@
         </div>
     </div>
 
-    <!-- Modal: Add Collection with Automatic Financial Computations -->
-    <div class="modal-overlay" id="modalAddCollection">
+    <!-- ======================================================== -->
+    <!-- MODAL: + NEW PROJECT (Manual PROJECT ID, Clean UI)       -->
+    <!-- ======================================================== -->
+    <div class="modal-overlay" id="modalAddProject">
         <div class="modal-dialog">
             <div class="modal-header">
-                <h3 class="modal-title">Record Project Collection (Cash In)</h3>
-                <button type="button" class="modal-close">&times;</button>
+                <h3 class="modal-title">New Project</h3>
+                <button type="button" class="modal-close" onclick="closeModal('modalAddProject')">&times;</button>
             </div>
-            <form action="api/actions.php" method="POST" id="formAddCollection">
-                <input type="hidden" name="action" value="add_collection">
+            <form action="api/actions.php" method="POST" id="formAddProject">
+                <input type="hidden" name="action" value="add_project">
+                <input type="hidden" name="project_type" id="addProjType" value="Public">
+                <input type="hidden" name="manual_source" id="addProjManualSource" value="net">
                 <div class="modal-body">
                     <div class="form-grid">
                         <div class="form-group">
-                            <label class="form-label">Contract ID <span class="req">*</span></label>
-                            <input type="text" name="contract_id" id="colContractId" class="form-control"
-                                placeholder="e.g. CNT-2026-088"
-                                style="font-family: var(--font-mono); font-weight: 700; color: #dc2626;" required>
-                            <small style="color: var(--text-muted); font-size: 0.72rem;">Unique contract identifier
-                                (Required)</small>
+                            <label class="form-label" for="addProjId">PROJECT ID <span class="req">*</span></label>
+                            <input type="text" name="project_id" id="addProjId" class="form-control" maxlength="50"
+                                placeholder="Enter Project ID" style="font-family: var(--font-mono); font-weight: 700;" required>
+                            <div class="inline-field-error" id="addProjIdError" style="display: none;"></div>
                         </div>
                         <div class="form-group">
-                            <label class="form-label">Receipt / OR # (Optional)</label>
-                            <input type="text" name="receipt_no" class="form-control"
-                                placeholder="Leave blank to auto-create">
-                        </div>
-                        <div class="form-group">
-                            <label class="form-label">Collection Date <span class="req">*</span></label>
-                            <input type="date" name="collection_date" class="form-control" value="<?= date('Y-m-d') ?>"
-                                required>
-                        </div>
-                        <div class="form-group">
-                            <label class="form-label">Expected Date of Collection</label>
-                            <input type="date" name="expected_collection_date" id="colExpectedDate" class="form-control">
-                            <small style="color: var(--text-muted); font-size: 0.72rem;">Target clearing / collection
-                                date</small>
-                        </div>
-                        <div class="form-group">
-                            <label class="form-label">Client / Customer <span class="req">*</span></label>
-                            <input type="text" name="client_name" class="form-control" placeholder="Client or Agency name"
-                                required>
-                        </div>
-                        <div class="form-group">
-                            <label class="form-label">Project / Contract Name <span class="req">*</span></label>
-                            <input type="text" name="project_name" class="form-control" placeholder="Project name" required>
-                        </div>
-
-                        <!-- District Dropdown -->
-                        <div class="form-group">
-                            <label class="form-label">Project District</label>
-                            <select name="project_district" class="form-control">
-                                <option value="">-- Select Project District --</option>
-                                <?php foreach ($districtsList as $distKey => $distName): ?>
-                                    <option value="<?= e($distKey) ?>"><?= e($distKey) ?> &ndash; <?= e($distName) ?></option>
-                                <?php endforeach; ?>
-                            </select>
-                        </div>
-
-                        <!-- Financial Figures (No Tax - Pure Net, Collected & Balance) -->
-                        <div class="form-group">
-                            <label class="form-label">Contract Amount (<?= CURRENCY_SYMBOL ?>) <span
-                                    class="req">*</span></label>
-                            <input type="number" step="0.01" name="contract_amount" id="colContractAmount"
-                                class="form-control" placeholder="0.00" required>
-                            <small style="color: var(--text-muted); font-size: 0.72rem;">Total contract project
-                                valuation</small>
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">Net Amount (<?= CURRENCY_SYMBOL ?>) <span class="req">*</span></label>
-                            <input type="number" step="0.01" name="net_amount" id="colNetAmount" class="form-control"
-                                placeholder="0.00" required>
-                            <small style="color: var(--text-muted); font-size: 0.72rem;">Net billing / payable value</small>
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">Amount Collected (<?= CURRENCY_SYMBOL ?>) <span
-                                    class="req">*</span></label>
-                            <input type="number" step="0.01" name="amount" id="colAmountCollected" class="form-control"
-                                placeholder="0.00" required style="font-size: 1.05rem; font-weight: 700; color: #16a34a;">
-                            <small style="color: var(--text-muted); font-size: 0.72rem;">Actual collection received for this
-                                payment (cannot exceed Contract Amount)</small>
-                            <div id="colAmountWarning"
-                                style="display: none; color: #dc2626; font-size: 0.72rem; font-weight: 600; margin-top: 3px;">
-                                Amount Collected cannot exceed Contract Amount.</div>
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">Deduction (<?= CURRENCY_SYMBOL ?>)</label>
-                            <input type="number" step="0.01" name="deduction" id="colDeduction" class="form-control"
-                                placeholder="0.00">
-                            <small style="color: var(--text-muted); font-size: 0.72rem;">Retention, penalties, or
-                                charges</small>
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">Net Collections (<?= CURRENCY_SYMBOL ?>)</label>
-                            <input type="number" step="0.01" name="net_collections" id="colNetCollections"
-                                class="form-control" placeholder="0.00"
-                                style="font-size: 1rem; font-weight: 700; color: #dc2626;">
-                            <small style="color: var(--text-muted); font-size: 0.72rem;">Net realized collection (Amount
-                                &minus; Deduction)</small>
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">Billing on Process (<?= CURRENCY_SYMBOL ?>)</label>
-                            <input type="number" step="0.01" name="billing_on_process" id="colBillingOnProcess"
-                                class="form-control" placeholder="0.00">
-                            <small style="color: var(--text-muted); font-size: 0.72rem;">Optional. Auto-defaults to Amount
-                                if In Process</small>
-                        </div>
-
-                        <!-- Realtime Computation Summary Callout -->
-                        <div class="form-group col-span-2"
-                            style="background: rgba(220, 38, 38, 0.04); border: 1px solid rgba(220, 38, 38, 0.15); border-radius: 12px; padding: 0.85rem 1rem; font-size: 0.85rem;">
-                            <div
-                                style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
-                                <span style="color: var(--text-muted); font-weight: 500;">Balance Collectible (Net &minus;
-                                    Collected):</span>
-                                <strong id="calcBalanceDisplay"
-                                    style="color: var(--color-warning); font-size: 1.05rem; font-family: var(--font-mono);">₱
-                                    0.00</strong>
-                            </div>
-                            <div
-                                style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
-                                <span style="color: var(--text-muted); font-weight: 500;">Collections Received % (Collected
-                                    / Contract):</span>
-                                <strong id="calcPercentDisplay"
-                                    style="color: var(--color-success); font-weight: 700; font-family: var(--font-mono);">0.00%</strong>
-                            </div>
-                            <div style="display: flex; justify-content: space-between; align-items: center;">
-                                <span style="color: var(--text-muted); font-weight: 500;">Remaining Balance % (Balance /
-                                    Contract):</span>
-                                <strong id="calcBalancePercentDisplay"
-                                    style="color: var(--text-main); font-weight: 600; font-family: var(--font-mono);">0.00%</strong>
-                            </div>
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">Payment Method <span class="req">*</span></label>
-                            <select name="payment_method" class="form-control" required>
-                                <?php foreach ($paymentMethodsList as $mKey => $mLabel): ?>
-                                    <option value="<?= e($mKey) ?>"><?= e($mLabel) ?></option>
-                                <?php endforeach; ?>
-                            </select>
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">Collection Status</label>
-                            <select name="status" class="form-control">
-                                <option value="collected" selected>Collected (Cashed / Realized)</option>
-                                <option value="in process">In Process (Pending Clearing)</option>
-                            </select>
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">Reference #</label>
-                            <input type="text" name="reference_no" class="form-control"
-                                placeholder="Deposit ref or check #">
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">Received By</label>
-                            <input type="text" name="received_by" class="form-control" value="Main Cashier">
+                            <label class="form-label" for="addProjContractId">CONTRACT ID <span style="font-weight: 400; color: var(--text-muted);">(Optional)</span></label>
+                            <input type="text" name="contract_id" id="addProjContractId" class="form-control"
+                                placeholder="Optional Contract ID"
+                                style="font-family: var(--font-mono);">
                         </div>
 
                         <div class="form-group col-span-2">
-                            <label class="form-label">Notes / Particulars</label>
-                            <textarea name="notes" class="form-control" placeholder="Optional particulars..."></textarea>
+                            <label class="form-label" for="addProjName">PROJECT NAME <span class="req">*</span></label>
+                            <input type="text" name="project_name" id="addProjName" class="form-control"
+                                placeholder="Enter Project Name" required>
                         </div>
 
-                        <!-- Dynamic Custom Fields for Collections -->
+                        <div class="form-group col-span-2">
+                            <label class="form-label" for="addProjContractAmt">CONTRACT AMOUNT (<?= CURRENCY_SYMBOL ?>) <span class="req">*</span></label>
+                            <input type="number" step="0.01" min="0.01" name="contract_amount" id="addProjContractAmt"
+                                class="form-control" placeholder="Enter contract amount"
+                                style="font-family: var(--font-mono); font-weight: 700; font-size: 1rem;" required>
+                        </div>
+
+                        <!-- Tax / Net Amount Segmented Toggle -->
+                        <div class="form-group col-span-2">
+                            <label class="form-label">Tax / Net Amount Mode</label>
+                            <div class="tax-mode-toggle" data-tax-toggle="add">
+                                <button type="button" class="tax-mode-btn active" data-mode="Public">Public / Gov&apos;t (6.25%)</button>
+                                <button type="button" class="tax-mode-btn" data-mode="Private">Private (0%)</button>
+                                <button type="button" class="tax-mode-btn" data-mode="Manual">Manual Input</button>
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                            <label class="form-label" for="addProjDeductions">DEDUCTIONS (<?= CURRENCY_SYMBOL ?>)</label>
+                            <input type="number" step="0.01" min="0" name="deductions" id="addProjDeductions"
+                                class="form-control" placeholder="Enter deductions" readonly
+                                style="font-family: var(--font-mono); background: var(--bg-subtle);">
+                        </div>
+
+                        <div class="form-group">
+                            <label class="form-label" for="addProjNetAmt">NET AMOUNT (<?= CURRENCY_SYMBOL ?>) <span class="req">*</span></label>
+                            <input type="number" step="0.01" min="0" name="net_amount" id="addProjNetAmt"
+                                class="form-control" placeholder="Enter net amount" readonly required
+                                style="font-family: var(--font-mono); font-weight: 800; color: #dc2626; background: var(--bg-subtle);">
+                        </div>
+
+                        <div class="form-group col-span-2" id="addProjNetErrorBox" style="display: none;">
+                            <div class="inline-field-error" id="addProjNetError"></div>
+                        </div>
+
                         <?= render_custom_fields_html('collections') ?>
                     </div>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn btn-outline" onclick="closeModal('modalAddCollection')">Cancel</button>
-                    <button type="submit" class="btn btn-success">Save Collection</button>
+                    <button type="button" class="btn btn-outline" onclick="closeModal('modalAddProject')">Cancel</button>
+                    <button type="submit" class="btn btn-primary" id="btnSubmitAddProject">Save Project</button>
                 </div>
             </form>
         </div>
     </div>
 
-    <!-- Modal: Edit Collection (Requirement: Edit collection after entering & status editable) -->
-    <div class="modal-overlay" id="modalEditCollection">
+    <!-- ======================================================== -->
+    <!-- MODAL: EDIT PROJECT (Editable Manual PROJECT ID)         -->
+    <!-- ======================================================== -->
+    <div class="modal-overlay" id="modalEditProject">
         <div class="modal-dialog">
             <div class="modal-header">
-                <h3 class="modal-title">Edit Project Collection</h3>
-                <button type="button" class="modal-close" onclick="closeModal('modalEditCollection')">&times;</button>
+                <h3 class="modal-title">Edit Project</h3>
+                <button type="button" class="modal-close" onclick="closeModal('modalEditProject')">&times;</button>
             </div>
-            <form action="api/actions.php" method="POST" id="formEditCollection">
-                <input type="hidden" name="action" value="edit_collection">
-                <input type="hidden" name="collection_id" id="editColId" value="">
+            <form action="api/actions.php" method="POST" id="formEditProject">
+                <input type="hidden" name="action" value="edit_project">
+                <input type="hidden" name="original_project_id" id="editProjOriginalId" value="">
+                <input type="hidden" name="project_type" id="editProjType" value="Public">
+                <input type="hidden" name="manual_source" id="editProjManualSource" value="net">
                 <div class="modal-body">
                     <div class="form-grid">
                         <div class="form-group">
-                            <label class="form-label">Contract ID <span class="req">*</span></label>
-                            <input type="text" name="contract_id" id="editColContractId" class="form-control"
-                                placeholder="e.g. CNT-2026-088"
-                                style="font-family: var(--font-mono); font-weight: 700; color: #dc2626;" required>
+                            <label class="form-label" for="editProjId">PROJECT ID <span class="req">*</span></label>
+                            <input type="text" name="project_id" id="editProjId" class="form-control" maxlength="50"
+                                placeholder="Enter Project ID" style="font-family: var(--font-mono); font-weight: 700;" required>
+                            <div class="inline-field-error" id="editProjIdError" style="display: none;"></div>
                         </div>
                         <div class="form-group">
-                            <label class="form-label">Receipt / OR #</label>
-                            <input type="text" name="receipt_no" id="editColReceiptNo" class="form-control"
-                                placeholder="OR or Receipt #">
-                        </div>
-                        <div class="form-group">
-                            <label class="form-label">Collection Date <span class="req">*</span></label>
-                            <input type="date" name="collection_date" id="editColDate" class="form-control" required>
-                        </div>
-                        <div class="form-group">
-                            <label class="form-label">Expected Date of Collection</label>
-                            <input type="date" name="expected_collection_date" id="editColExpectedDate"
-                                class="form-control">
-                            <small style="color: var(--text-muted); font-size: 0.72rem;">Target clearing / collection
-                                date</small>
-                        </div>
-                        <div class="form-group">
-                            <label class="form-label">Client / Customer <span class="req">*</span></label>
-                            <input type="text" name="client_name" id="editColClient" class="form-control" required>
-                        </div>
-                        <div class="form-group">
-                            <label class="form-label">Project / Contract Name <span class="req">*</span></label>
-                            <input type="text" name="project_name" id="editColProject" class="form-control" required>
-                        </div>
-
-                        <!-- District Dropdown -->
-                        <div class="form-group">
-                            <label class="form-label">Project District</label>
-                            <select name="project_district" id="editColDistrict" class="form-control">
-                                <option value="">-- Select Project District --</option>
-                                <?php foreach ($districtsList as $distKey => $distName): ?>
-                                    <option value="<?= e($distKey) ?>"><?= e($distKey) ?> &ndash; <?= e($distName) ?></option>
-                                <?php endforeach; ?>
-                            </select>
-                        </div>
-
-                        <!-- Financial Figures (No Tax - Pure Net, Collected & Balance) -->
-                        <div class="form-group">
-                            <label class="form-label">Contract Amount (<?= CURRENCY_SYMBOL ?>) <span
-                                    class="req">*</span></label>
-                            <input type="number" step="0.01" name="contract_amount" id="editColContractAmount"
-                                class="form-control" placeholder="0.00" required>
-                            <small style="color: var(--text-muted); font-size: 0.72rem;">Total contract project
-                                valuation</small>
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">Net Amount (<?= CURRENCY_SYMBOL ?>) <span class="req">*</span></label>
-                            <input type="number" step="0.01" name="net_amount" id="editColNetAmount" class="form-control"
-                                placeholder="0.00" required>
-                            <small style="color: var(--text-muted); font-size: 0.72rem;">Net billing / payable value</small>
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">Amount Collected (<?= CURRENCY_SYMBOL ?>) <span
-                                    class="req">*</span></label>
-                            <input type="number" step="0.01" name="amount" id="editColAmountCollected" class="form-control"
-                                placeholder="0.00" required style="font-size: 1.05rem; font-weight: 700; color: #16a34a;">
-                            <small style="color: var(--text-muted); font-size: 0.72rem;">Actual collection received for this
-                                payment (cannot exceed Contract Amount)</small>
-                            <div id="editColAmountWarning"
-                                style="display: none; color: #dc2626; font-size: 0.72rem; font-weight: 600; margin-top: 3px;">
-                                Amount Collected cannot exceed Contract Amount.</div>
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">Deduction (<?= CURRENCY_SYMBOL ?>)</label>
-                            <input type="number" step="0.01" name="deduction" id="editColDeduction" class="form-control"
-                                placeholder="0.00">
-                            <small style="color: var(--text-muted); font-size: 0.72rem;">Retention, penalties, or
-                                charges</small>
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">Net Collections (<?= CURRENCY_SYMBOL ?>)</label>
-                            <input type="number" step="0.01" name="net_collections" id="editColNetCollections"
-                                class="form-control" placeholder="0.00"
-                                style="font-size: 1rem; font-weight: 700; color: #dc2626;">
-                            <small style="color: var(--text-muted); font-size: 0.72rem;">Net realized collection (Amount
-                                &minus; Deduction)</small>
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">Billing on Process (<?= CURRENCY_SYMBOL ?>)</label>
-                            <input type="number" step="0.01" name="billing_on_process" id="editColBillingOnProcess"
-                                class="form-control" placeholder="0.00">
-                            <small style="color: var(--text-muted); font-size: 0.72rem;">Amount in billing process</small>
-                        </div>
-
-                        <!-- Realtime Computation Summary Callout -->
-                        <div class="form-group col-span-2"
-                            style="background: rgba(220, 38, 38, 0.04); border: 1px solid rgba(220, 38, 38, 0.15); border-radius: 12px; padding: 0.85rem 1rem; font-size: 0.85rem;">
-                            <div
-                                style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
-                                <span style="color: var(--text-muted); font-weight: 500;">Balance Collectible (Net &minus;
-                                    Collected):</span>
-                                <strong id="editCalcBalanceDisplay"
-                                    style="color: var(--color-warning); font-size: 1.05rem; font-family: var(--font-mono);">₱
-                                    0.00</strong>
-                            </div>
-                            <div
-                                style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
-                                <span style="color: var(--text-muted); font-weight: 500;">Collections Received % (Collected
-                                    / Contract):</span>
-                                <strong id="editCalcPercentDisplay"
-                                    style="color: var(--color-success); font-weight: 700; font-family: var(--font-mono);">0.00%</strong>
-                            </div>
-                            <div style="display: flex; justify-content: space-between; align-items: center;">
-                                <span style="color: var(--text-muted); font-weight: 500;">Remaining Balance % (Balance /
-                                    Contract):</span>
-                                <strong id="editCalcBalancePercentDisplay"
-                                    style="color: var(--text-main); font-weight: 600; font-family: var(--font-mono);">0.00%</strong>
-                            </div>
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">Payment Method <span class="req">*</span></label>
-                            <select name="payment_method" id="editColMethod" class="form-control" required>
-                                <?php foreach ($paymentMethodsList as $mKey => $mLabel): ?>
-                                    <option value="<?= e($mKey) ?>"><?= e($mLabel) ?></option>
-                                <?php endforeach; ?>
-                            </select>
-                        </div>
-
-                        <!-- Status editable as requested -->
-                        <div class="form-group">
-                            <label class="form-label" style="font-weight: 700; color: #dc2626;">Collection Status <span
-                                    class="req">*</span></label>
-                            <select name="status" id="editColStatus" class="form-control"
-                                style="border: 2px solid #dc2626; font-weight: 600;">
-                                <option value="collected">Collected (Cashed / Realized)</option>
-                                <option value="in process">In Process (Pending Clearing)</option>
-                            </select>
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">Reference #</label>
-                            <input type="text" name="reference_no" id="editColRefNo" class="form-control"
-                                placeholder="Deposit ref or check #">
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">Received By</label>
-                            <input type="text" name="received_by" id="editColReceivedBy" class="form-control">
+                            <label class="form-label" for="editProjContractId">CONTRACT ID <span style="font-weight: 400; color: var(--text-muted);">(Optional)</span></label>
+                            <input type="text" name="contract_id" id="editProjContractId" class="form-control"
+                                placeholder="Optional Contract ID" style="font-family: var(--font-mono);">
                         </div>
 
                         <div class="form-group col-span-2">
-                            <label class="form-label">Notes / Particulars</label>
-                            <textarea name="notes" id="editColNotes" class="form-control"
-                                placeholder="Optional particulars..."></textarea>
+                            <label class="form-label" for="editProjName">PROJECT NAME <span class="req">*</span></label>
+                            <input type="text" name="project_name" id="editProjName" class="form-control" placeholder="Enter Project Name" required>
                         </div>
 
-                        <!-- Dynamic Custom Fields for Collections (Edit) -->
-                        <?= render_custom_fields_html('collections', [], 'edit_col') ?>
+                        <div class="form-group col-span-2">
+                            <label class="form-label" for="editProjContractAmt">CONTRACT AMOUNT (<?= CURRENCY_SYMBOL ?>) <span class="req">*</span></label>
+                            <input type="number" step="0.01" min="0.01" name="contract_amount" id="editProjContractAmt"
+                                class="form-control" placeholder="Enter contract amount"
+                                style="font-family: var(--font-mono); font-weight: 700; font-size: 1rem;" required>
+                        </div>
+
+                        <!-- Tax / Net Amount Segmented Toggle -->
+                        <div class="form-group col-span-2">
+                            <label class="form-label">Tax / Net Amount Mode</label>
+                            <div class="tax-mode-toggle" data-tax-toggle="edit">
+                                <button type="button" class="tax-mode-btn" data-mode="Public">Public / Gov&apos;t (6.25%)</button>
+                                <button type="button" class="tax-mode-btn" data-mode="Private">Private (0%)</button>
+                                <button type="button" class="tax-mode-btn" data-mode="Manual">Manual Input</button>
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                            <label class="form-label" for="editProjDeductions">DEDUCTIONS (<?= CURRENCY_SYMBOL ?>)</label>
+                            <input type="number" step="0.01" min="0" name="deductions" id="editProjDeductions"
+                                class="form-control" placeholder="Enter deductions" style="font-family: var(--font-mono);">
+                        </div>
+
+                        <div class="form-group">
+                            <label class="form-label" for="editProjNetAmt">NET AMOUNT (<?= CURRENCY_SYMBOL ?>) <span class="req">*</span></label>
+                            <input type="number" step="0.01" min="0" name="net_amount" id="editProjNetAmt"
+                                class="form-control" placeholder="Enter net amount"
+                                style="font-family: var(--font-mono); font-weight: 800; color: #dc2626;" required>
+                        </div>
+
+                        <div class="form-group col-span-2" id="editProjNetErrorBox" style="display: none;">
+                            <div class="inline-field-error" id="editProjNetError"></div>
+                        </div>
+
+                        <?= render_custom_fields_html('collections', [], 'edit_proj') ?>
                     </div>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn btn-outline"
-                        onclick="closeModal('modalEditCollection')">Cancel</button>
-                    <button type="submit" class="btn btn-primary">Update Collection</button>
+                    <button type="button" class="btn btn-outline" onclick="closeModal('modalEditProject')">Cancel</button>
+                    <button type="submit" class="btn btn-primary" id="btnSubmitEditProject">Update Project</button>
                 </div>
             </form>
+        </div>
+    </div>
+
+    <!-- ======================================================== -->
+    <!-- MODAL: UNIFIED + RECORD PAYMENT / EDIT PAYMENT           -->
+    <!-- ======================================================== -->
+    <div class="modal-overlay" id="modalRecordPayment">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-header">
+                <h3 class="modal-title" id="mpModalTitle">Record Payment</h3>
+                <button type="button" class="modal-close" onclick="closeModal('modalRecordPayment')">&times;</button>
+            </div>
+            <form action="api/actions.php" method="POST" id="formRecordPaymentModal" data-today="<?= e($todayIso) ?>">
+                <input type="hidden" name="action" id="mpActionInput" value="add_payment">
+                <input type="hidden" name="payment_id" id="mpPaymentId" value="">
+                <input type="hidden" id="mpPreservedExpectedDate" value="">
+                <div class="modal-body">
+                    <div class="form-grid">
+                        <!-- Searchable Project Combobox (Required — No Direct Payment allowed) -->
+                        <div class="form-group col-span-2">
+                            <label class="form-label" for="mpProjectComboInput">
+                                PROJECT ID &amp; PROJECT NAME <span class="req">*</span>
+                            </label>
+                            <div class="aarcon-combobox" id="mpProjectCombobox">
+                                <input type="hidden" name="project_id" id="mpProjectId" value="">
+                                <div class="combobox-control">
+                                    <input type="text" id="mpProjectComboInput" class="form-control combobox-input"
+                                        placeholder="Type Project ID, Project Name, or Contract ID..." autocomplete="off"
+                                        role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="mpProjectComboMenu">
+                                    <button type="button" class="combobox-clear" id="mpProjectComboClear" title="Clear selection" style="display: none;">&times;</button>
+                                    <button type="button" class="combobox-chevron" id="mpProjectComboToggle" title="Toggle project list" tabindex="-1">
+                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                                    </button>
+                                </div>
+                                <div class="combobox-menu" id="mpProjectComboMenu" role="listbox"></div>
+                            </div>
+                            <div class="inline-field-error" id="mpProjectIdError" style="display: none;"></div>
+
+                            <!-- Inline Project Summary Strip -->
+                            <div class="project-summary-strip" id="mpProjectSummaryStrip" style="display: none;">
+                                <div class="project-summary-cell">
+                                    <span>CONTRACT AMOUNT</span>
+                                    <strong id="mpSumContract">₱ 0.00</strong>
+                                </div>
+                                <div class="project-summary-cell">
+                                    <span>NET AMOUNT</span>
+                                    <strong id="mpSumNet" style="color: #dc2626;">₱ 0.00</strong>
+                                </div>
+                                <div class="project-summary-cell">
+                                    <span>AMOUNT COLLECTED</span>
+                                    <strong id="mpSumCollected" style="color: #16a34a;">₱ 0.00</strong>
+                                </div>
+                                <div class="project-summary-cell">
+                                    <span>BALANCE COLLECTIBLE</span>
+                                    <strong id="mpSumBalance" style="color: #d97706;">₱ 0.00</strong>
+                                </div>
+                                <div class="project-summary-cell">
+                                    <span>% Collected</span>
+                                    <strong id="mpSumPct">0.0%</strong>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- BILLING ON PROCESS & DEDUCTIONS (Blank by default — never auto-set to 0) -->
+                        <div class="form-group">
+                            <label class="form-label" for="mpBillingOnProcess">BILLING ON PROCESS (<?= CURRENCY_SYMBOL ?>) <span class="req">*</span></label>
+                            <input type="number" step="0.01" min="0" name="billing_on_process" id="mpBillingOnProcess"
+                                class="form-control" placeholder="Enter billing amount"
+                                style="font-family: var(--font-mono); font-weight: 700; font-size: 1rem;" required>
+                        </div>
+
+                        <div class="form-group">
+                            <label class="form-label" for="mpDeductions">DEDUCTIONS (<?= CURRENCY_SYMBOL ?>)</label>
+                            <input type="number" step="0.01" min="0" name="deductions" id="mpDeductions"
+                                class="form-control" placeholder="Enter deductions"
+                                style="font-family: var(--font-mono);">
+                        </div>
+
+                        <!-- Live Signed NET COLLECTION Preview (Allows Negative Values) -->
+                        <div class="form-group col-span-2">
+                            <div id="mpNetPreviewBox"
+                                style="background: rgba(22, 163, 74, 0.06); border: 1px solid rgba(22, 163, 74, 0.22); border-radius: 10px; padding: 0.65rem 0.95rem; display: flex; justify-content: space-between; align-items: center;">
+                                <div style="font-size: 0.75rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: #166534;">NET COLLECTION</div>
+                                <strong id="mpNetPreviewValue" style="font-family: var(--font-mono); font-size: 1.15rem; font-weight: 800; color: #15803d;">₱ 0.00</strong>
+                            </div>
+                            <div class="neg-net-notice" id="mpNegativeNotice" style="display: none;">
+                                Note: Deductions exceed Billing on Process &mdash; this entry will record a negative Net Collection.
+                            </div>
+                        </div>
+
+                        <!-- STATUS (Strictly 4 options) -->
+                        <div class="form-group">
+                            <label class="form-label" for="mpStatus">STATUS <span class="req">*</span></label>
+                            <select name="status" id="mpStatus" class="form-control" style="font-weight: 700;" required>
+                                <?php foreach ($paymentStatusesList as $st): ?>
+                                    <option value="<?= e($st) ?>"><?= e($st) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+
+                        <!-- Dynamic Date Field: Expected Date of Collection <-> Date Received -->
+                        <div class="form-group" id="mpExpectedDateGroup">
+                            <label class="form-label" for="mpExpectedDate">Expected Date of Collection</label>
+                            <input type="date" name="expected_date_of_collection" id="mpExpectedDate" class="form-control"
+                                min="2000-01-01" max="2100-12-31">
+                            <div class="soft-date-warning" id="mpExpectedPastWarn" style="display: none;">
+                                Expected Date of Collection is in the past.
+                            </div>
+                        </div>
+
+                        <div class="form-group" id="mpDateReceivedGroup" style="display: none;">
+                            <label class="form-label" for="mpDateReceived" style="color: #15803d;">Date Received <span class="req">*</span></label>
+                            <input type="date" name="date_received" id="mpDateReceived" class="form-control"
+                                min="2000-01-01" max="<?= e($todayIso) ?>">
+                            <div class="inline-field-error" id="mpDateReceivedError" style="display: none;"></div>
+                        </div>
+
+                        <!-- REMARKS -->
+                        <div class="form-group col-span-2">
+                            <label class="form-label" for="mpRemarks">REMARKS</label>
+                            <input type="text" name="remarks" id="mpRemarks" list="paymentRemarksDatalist" class="form-control"
+                                placeholder="e.g. 1st Partial 25%, 2nd and Final, Retention">
+                        </div>
+
+                        <!-- Over-Collection Confirmation Warning -->
+                        <div class="form-group col-span-2" id="mpOverCollectionBox" style="display: none;">
+                            <div class="over-collection-warning">
+                                <div style="font-weight: 800; font-size: 0.84rem; margin-bottom: 0.3rem;">
+                                    Over-Collection Warning
+                                </div>
+                                <p id="mpOverCollectionText" style="margin: 0 0 0.55rem; font-size: 0.78rem; line-height: 1.45;"></p>
+                                <label style="display: flex; align-items: flex-start; gap: 0.45rem; font-size: 0.78rem; font-weight: 700; cursor: pointer; color: #7f1d1d;">
+                                    <input type="checkbox" name="confirm_over_collection" id="mpConfirmOverCollection" value="1" style="margin-top: 2px;">
+                                    <span>Confirm over-collection (authorized variation order / adjustment).</span>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline" onclick="closeModal('modalRecordPayment')">Cancel</button>
+                    <button type="submit" class="btn btn-success" id="btnSubmitRecordPaymentModal">Save Payment</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ======================================================== -->
+    <!-- MODAL: QUICK "MARK AS RECEIVED" CONFIRMATION             -->
+    <!-- ======================================================== -->
+    <div class="modal-overlay" id="modalMarkReceived">
+        <div class="modal-dialog" style="max-width: 520px;">
+            <div class="modal-header">
+                <h3 class="modal-title">Mark Payment as Received</h3>
+                <button type="button" class="modal-close" onclick="closeModal('modalMarkReceived')">&times;</button>
+            </div>
+            <form action="api/actions.php" method="POST" id="formMarkReceived" data-today="<?= e($todayIso) ?>">
+                <input type="hidden" name="action" value="mark_received">
+                <input type="hidden" name="payment_id" id="mrPaymentId" value="">
+                <div class="modal-body">
+                    <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 0.9rem 1rem; margin-bottom: 1rem;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.45rem;">
+                            <span class="project-id-badge" id="mrProjectCode" style="cursor: default;">-</span>
+                            <span style="font-size: 0.78rem; color: #64748b;" id="mrRemarksText">&mdash;</span>
+                        </div>
+                        <div style="font-weight: 800; font-size: 0.95rem; color: #0f172a; margin-bottom: 0.65rem;" id="mrProjectName">-</div>
+                        <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; padding-top: 0.55rem; border-top: 1px dashed #cbd5e1;">
+                            <div>
+                                <div style="font-size: 0.65rem; font-weight: 700; color: #64748b; text-transform: uppercase;">BILLING ON PROCESS</div>
+                                <strong class="excel-mono" id="mrBillingAmt" style="font-size: 0.86rem;">₱ 0.00</strong>
+                            </div>
+                            <div>
+                                <div style="font-size: 0.65rem; font-weight: 700; color: #64748b; text-transform: uppercase;">DEDUCTIONS</div>
+                                <strong class="excel-mono" id="mrDeductionsAmt" style="font-size: 0.86rem; color: #64748b;">₱ 0.00</strong>
+                            </div>
+                            <div>
+                                <div style="font-size: 0.65rem; font-weight: 700; color: #64748b; text-transform: uppercase;">NET COLLECTION</div>
+                                <strong class="excel-mono" id="mrNetColAmt" style="font-size: 0.9rem; color: #16a34a;">₱ 0.00</strong>
+                            </div>
+                        </div>
+                        <div class="neg-net-notice" id="mrNegativeNotice" style="display: none;">
+                            Note: Deductions exceed Billing on Process &mdash; this entry will post a negative Net Collection.
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label" for="mrDateReceived" style="color: #15803d; font-weight: 700;">Date Received <span class="req">*</span></label>
+                        <input type="date" name="date_received" id="mrDateReceived" class="form-control"
+                            value="<?= e($todayIso) ?>" min="2000-01-01" max="<?= e($todayIso) ?>" required>
+                        <div class="inline-field-error" id="mrDateError" style="display: none;"></div>
+                    </div>
+
+                    <div id="mrOverCollectionBox" style="display: none; margin-top: 0.75rem;">
+                        <div class="over-collection-warning">
+                            <div style="font-weight: 800; font-size: 0.82rem; margin-bottom: 0.3rem;">Over-Collection Warning</div>
+                            <p id="mrOverCollectionText" style="margin: 0 0 0.5rem; font-size: 0.77rem; line-height: 1.4;"></p>
+                            <label style="display: flex; align-items: flex-start; gap: 0.45rem; font-size: 0.77rem; font-weight: 700; cursor: pointer; color: #7f1d1d;">
+                                <input type="checkbox" name="confirm_over_collection" id="mrConfirmOverCollection" value="1" style="margin-top: 2px;">
+                                <span>Confirm over-collection (authorized variation order / adjustment).</span>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline" onclick="closeModal('modalMarkReceived')">Cancel</button>
+                    <button type="submit" class="btn btn-success" id="btnConfirmMarkReceived">Confirm &amp; Mark as Received</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ======================================================== -->
+    <!-- MODAL: PROJECT PAYMENT HISTORY POP-UP (Per Project)      -->
+    <!-- ======================================================== -->
+    <div class="modal-overlay" id="modalProjectHistory">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-header">
+                <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                    <span class="project-id-badge" id="phProjectCode" style="cursor: default;">-</span>
+                    <h3 class="modal-title" id="phProjectName" style="margin: 0;">Payment History</h3>
+                </div>
+                <div style="display: flex; align-items: center; gap: 0.5rem;">
+                    <button type="button" class="btn btn-success btn-sm" id="phRecordPaymentBtn">+ Record Payment</button>
+                    <button type="button" class="modal-close" onclick="closeModal('modalProjectHistory')">&times;</button>
+                </div>
+            </div>
+            <div class="modal-body" id="phBody">
+                <div style="text-align: center; padding: 2rem; color: var(--text-muted);">Loading...</div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline btn-sm" onclick="closeModal('modalProjectHistory')">Close</button>
+            </div>
         </div>
     </div>
 
@@ -988,6 +1046,12 @@
             ['value' => 'collected', 'label' => 'Collected'],
             ['value' => 'in process', 'label' => 'In Process'],
         ],
+        'payment_status' => [
+            ['value' => 'For Billing', 'label' => 'For Billing'],
+            ['value' => 'For Check Pickup', 'label' => 'For Check Pickup'],
+            ['value' => 'On Hold', 'label' => 'On Hold'],
+            ['value' => 'Received', 'label' => 'Received'],
+        ],
     ];
     ?>
     <script>
@@ -997,6 +1061,8 @@
 
 <script
     src="assets/js/app.js?v=<?= file_exists(__DIR__ . '/../assets/js/app.js') ? filemtime(__DIR__ . '/../assets/js/app.js') : time() ?>"></script>
+<script
+    src="assets/js/collections_v2.js?v=<?= file_exists(__DIR__ . '/../assets/js/collections_v2.js') ? filemtime(__DIR__ . '/../assets/js/collections_v2.js') : time() ?>"></script>
 <script>
     document.addEventListener('DOMContentLoaded', function () {
         const toggleBtn = document.getElementById('sidebarToggle');

@@ -403,6 +403,104 @@ set_system_setting('finance_reset_password_hash', $origResetHash);
 set_system_setting('finance_reset_password_is_default', $origIsDefault);
 assert_test(get_finance_reset_password_hash() === $origResetHash, "Original Finance Reset Password hash restored cleanly");
 
+// --- 14. Testing 2-Table Manual VARCHAR(50) Project-ID Collections & Unified Payments ---
+echo "\n--- 14. Testing 2-Table Manual VARCHAR(50) Project-ID Collections & Unified Payments ---\n";
+
+$allTables = $db->query("SELECT name FROM sqlite_master WHERE type='table'")->fetchAll(PDO::FETCH_COLUMN);
+assert_test(!in_array('project_billings', $allTables, true), "Deprecated project_billings table is completely dropped");
+
+$projInfo = $db->query("PRAGMA table_info(projects)")->fetchAll(PDO::FETCH_ASSOC);
+$projCols = array_column($projInfo, 'name');
+foreach (['project_id', 'project_name', 'contract_id', 'project_type', 'contract_amount', 'deduction_rate', 'deductions', 'net_amount', 'opening_collected', 'amount_collected', 'balance_collectible', 'percent_collected'] as $col) {
+    assert_test(in_array($col, $projCols, true), "projects table has {$col} column");
+}
+$pidColInfo = array_values(array_filter($projInfo, fn($c) => $c['name'] === 'project_id'))[0] ?? null;
+assert_test($pidColInfo && stripos((string)$pidColInfo['type'], 'VARCHAR') !== false && (int)$pidColInfo['pk'] === 1, "projects.project_id is manual VARCHAR(50) PRIMARY KEY");
+
+$fkList = $db->query("PRAGMA foreign_key_list(collection_payments)")->fetchAll(PDO::FETCH_ASSOC);
+assert_test(!empty($fkList) && strtoupper($fkList[0]['on_update']) === 'CASCADE' && strtoupper($fkList[0]['on_delete']) === 'RESTRICT', "collection_payments.project_id FK enforces ON UPDATE CASCADE and ON DELETE RESTRICT");
+
+$payCols = array_column($db->query("PRAGMA table_info(collection_payments)")->fetchAll(), 'name');
+foreach (['payment_id', 'project_id', 'billing_on_process', 'deductions', 'net_collection', 'remarks', 'status', 'expected_date_of_collection', 'date_received'] as $col) {
+    assert_test(in_array($col, $payCols, true), "collection_payments table has {$col} column");
+}
+
+// Tax Mode calculations, blank deductions handling, & strict validation
+$pubCalc = compute_project_tax_and_net(1000000.00, 'Public');
+assert_test($pubCalc['valid'] && $pubCalc['deductions'] === 62500.00 && $pubCalc['net_amount'] === 937500.00, "Public/Gov't tax mode: 1,000,000 / 1.12 * 0.07 = 62,500 ded -> 937,500 net");
+
+$privCalc = compute_project_tax_and_net(500000.00, 'Private');
+assert_test($privCalc['valid'] && $privCalc['deductions'] === 0.00 && $privCalc['net_amount'] === 500000.00, "Private tax mode: 0% deductions -> net = contract_amount (500,000)");
+
+$manOver = compute_project_tax_and_net(500000.00, 'Manual', 600000.00, null, 'net');
+assert_test(!$manOver['valid'], "Manual tax mode rejects NET AMOUNT > CONTRACT AMOUNT");
+
+$manBlankDed = compute_project_tax_and_net(500000.00, 'Manual', null, null, 'deductions');
+assert_test($manBlankDed['valid'] && $manBlankDed['deductions'] === 0.00 && $manBlankDed['net_amount'] === 500000.00, "Manual tax mode treats blank deductions safely as 0.00");
+
+// Calendar Date Validation
+assert_test(!validate_calendar_date('2026-02-30')['valid'], "validate_calendar_date rejects impossible calendar date 2026-02-30");
+assert_test(!validate_calendar_date('1995-05-01')['valid'], "validate_calendar_date rejects year outside 2000-2100");
+assert_test(validate_calendar_date('2026-12-10')['valid'], "validate_calendar_date accepts valid date 2026-12-10");
+
+// Create test project with manual VARCHAR(50) project_id, nullable contract_id, and opening_collected = 100,000.00
+$testPid = 'NIA-TEST-' . rand(1000, 9999);
+$testProjName = 'NIA TEST PROJECT ' . rand(1000, 9999);
+$db->prepare("INSERT INTO projects (project_id, project_name, contract_id, project_type, contract_amount, deduction_rate, deductions, net_amount, opening_collected, amount_collected, balance_collectible, percent_collected) VALUES (?, ?, NULL, 'Public', 1000000.00, 6.2500, 62500.00, 937500.00, 100000.00, 100000.00, 837500.00, 10.67)")
+   ->execute([$testPid, $testProjName]);
+assert_test($testPid !== '', "Project created with manual VARCHAR(50) project_id ({$testPid}), opening_collected=100k, and nullable contract_id");
+
+// Pending payment (For Billing) must NOT count toward projects.amount_collected beyond opening_collected
+$db->prepare("INSERT INTO collection_payments (project_id, billing_on_process, deductions, net_collection, remarks, status, expected_date_of_collection, date_received) VALUES (?, 300000.00, 10000.00, 290000.00, '1st Partial 30%', 'For Billing', '2026-12-20', NULL)")
+   ->execute([$testPid]);
+$pendPayId = (int)$db->lastInsertId();
+$syncPend = sync_project_financials($db, $testPid);
+assert_test((float)$syncPend['amount_collected'] === 100000.00 && (float)$syncPend['balance_collectible'] === 837500.00, "Pending payment (For Billing) excluded from projects.amount_collected (retains opening_collected=100k)");
+
+// Test ON UPDATE CASCADE when renaming manual project_id
+$renamedPid = $testPid . '-REN';
+$db->prepare("UPDATE projects SET project_id = ? WHERE project_id = ?")->execute([$renamedPid, $testPid]);
+$cascadedPid = (string)$db->query("SELECT project_id FROM collection_payments WHERE payment_id = {$pendPayId}")->fetchColumn();
+assert_test($cascadedPid === $renamedPid, "Editing projects.project_id cascades automatically to collection_payments.project_id (ON UPDATE CASCADE)");
+$testPid = $renamedPid;
+
+// Negative NET COLLECTION entry allowed in pending & reflected in Projected Collections TOTAL NET COLLECTION KPI
+$db->prepare("INSERT INTO collection_payments (project_id, billing_on_process, deductions, net_collection, remarks, status, expected_date_of_collection, date_received) VALUES (?, 10000.00, 25000.00, -15000.00, 'Retention Backcharge', 'On Hold', '2026-12-28', NULL)")
+   ->execute([$testPid]);
+$negPayId = (int)$db->lastInsertId();
+
+$projKpiCheck = get_projected_collections_data($db, ['search' => $testPid]);
+assert_test((float)$projKpiCheck['kpis']['total_net_collection'] === 275000.00, "Pending net_collection algebraically sums entries (290k + (-15k) = 275,000.00)");
+
+// Mark pending payment as Received -> updates amount_collected = opening_collected (100k) + 290k = 390k
+$db->prepare("UPDATE collection_payments SET status = 'Received', date_received = '2026-12-10' WHERE payment_id = ?")
+   ->execute([$pendPayId]);
+$syncRec = sync_project_financials($db, $testPid);
+$expectedPct = round((390000.00 / 937500.00) * 100, 2);
+assert_test((float)$syncRec['amount_collected'] === 390000.00 && (float)$syncRec['balance_collectible'] === 547500.00 && (float)$syncRec['percent_collected'] === $expectedPct, "Received payment syncs opening_collected + received = 390k, balance=547.5k, %={$expectedPct}%");
+
+// Mark negative entry as Received -> algebraically reduces amount_collected to 375,000.00
+$db->prepare("UPDATE collection_payments SET status = 'Received', date_received = '2026-12-10' WHERE payment_id = ?")
+   ->execute([$negPayId]);
+$syncNeg = sync_project_financials($db, $testPid);
+assert_test((float)$syncNeg['amount_collected'] === 375000.00 && (float)$syncNeg['balance_collectible'] === 562500.00, "Received negative NET COLLECTION (-15,000) algebraically syncs amount_collected=375k");
+
+// ON DELETE RESTRICT verification
+$restrictBlocked = false;
+try {
+    $db->prepare("DELETE FROM projects WHERE project_id = ?")->execute([$testPid]);
+} catch (PDOException $e) {
+    $restrictBlocked = true;
+}
+assert_test($restrictBlocked, "Foreign key ON DELETE RESTRICT blocks deleting a project that has linked payments");
+
+// Cleanup test payments then test project
+$db->prepare("DELETE FROM collection_payments WHERE project_id = ?")->execute([$testPid]);
+$db->prepare("DELETE FROM projects WHERE project_id = ?")->execute([$testPid]);
+$chkDel = $db->prepare("SELECT COUNT(*) FROM projects WHERE project_id = ?");
+$chkDel->execute([$testPid]);
+assert_test((int)$chkDel->fetchColumn() === 0, "Project deleted cleanly after removing linked payment entries");
+
 echo "\n=======================================================\n";
 echo "TEST RESULTS: $passed PASSED, $failed FAILED\n";
 echo "=======================================================\n";

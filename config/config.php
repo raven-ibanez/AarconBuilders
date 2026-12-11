@@ -17,6 +17,7 @@ define('APP_TAGLINE', 'Cash, PDC Check & Disbursement Management');
 define('CURRENCY_SYMBOL', '₱');
 define('DEFAULT_APPROVER', 'Engr. Boss / General Manager');
 define('DEFAULT_FINANCE_RESET_PASSWORD', 'AarconReset2026');
+define('DEFAULT_WITHHOLDING_TAX_RATE', 0.0625); // Default 6.25% for DPWH (5% Final VAT + 2% EWT on VAT-ex)
 
 // Database Configuration
 // Default is SQLite (Zero configuration needed, perfectly portable)
@@ -67,10 +68,15 @@ function get_default_approver(): string {
 }
 
 /**
- * Format currency amount
+ * Format currency amount (handles signed/negative monetary values cleanly)
  */
 function format_money($amount) {
-    return get_currency_symbol() . ' ' . number_format((float)$amount, 2);
+    $val = (float)$amount;
+    if (abs($val) < 0.005) {
+        $val = 0.0;
+    }
+    $sign = $val < 0 ? '-' : '';
+    return $sign . get_currency_symbol() . ' ' . number_format(abs($val), 2);
 }
 
 /**
@@ -396,11 +402,12 @@ function render_custom_field_table_headers(string $module, string $extraStyles =
 
 /**
  * Build HTML data attributes for Excel-style click-to-edit table cells
+ * Supports both integer PKs and string PKs (e.g. projects.contract_id)
  */
-function inline_edit_attrs(string $module, int $id, string $field, $rawValue, string $type = 'text', string $optionsKey = '', string $choices = ''): string {
+function inline_edit_attrs(string $module, $id, string $field, $rawValue, string $type = 'text', string $optionsKey = '', string $choices = ''): string {
     $attrs = 'data-inline-edit="1"'
         . ' data-module="' . htmlspecialchars($module, ENT_QUOTES, 'UTF-8') . '"'
-        . ' data-id="' . $id . '"'
+        . ' data-id="' . htmlspecialchars((string)$id, ENT_QUOTES, 'UTF-8') . '"'
         . ' data-field="' . htmlspecialchars($field, ENT_QUOTES, 'UTF-8') . '"'
         . ' data-type="' . htmlspecialchars($type, ENT_QUOTES, 'UTF-8') . '"'
         . ' data-value="' . htmlspecialchars((string)($rawValue ?? ''), ENT_QUOTES, 'UTF-8') . '"';
@@ -416,7 +423,7 @@ function inline_edit_attrs(string $module, int $id, string $field, $rawValue, st
 /**
  * Render dynamic custom field table data cells (td) for module data tables
  */
-function render_custom_field_table_cells(string $module, $customFieldsRaw, string $extraStyles = '', int $recordId = 0): string {
+function render_custom_field_table_cells(string $module, $customFieldsRaw, string $extraStyles = '', $recordId = 0): string {
     $fields = get_custom_fields_for_module($module);
     if (empty($fields)) return '';
     if (is_string($customFieldsRaw)) {
@@ -426,6 +433,7 @@ function render_custom_field_table_cells(string $module, $customFieldsRaw, strin
     } else {
         $values = [];
     }
+    $hasRecordId = ($recordId !== 0 && $recordId !== '' && $recordId !== null);
     $html = '';
     foreach ($fields as $f) {
         $key = $f['field_key'];
@@ -435,7 +443,7 @@ function render_custom_field_table_cells(string $module, $customFieldsRaw, strin
         $valEsc = htmlspecialchars($displayVal, ENT_QUOTES, 'UTF-8');
 
         $editAttrs = '';
-        if ($recordId > 0) {
+        if ($hasRecordId) {
             $inputType = in_array($f['field_type'], ['text', 'number', 'date', 'select'], true) ? $f['field_type'] : 'text';
             $choices = ($inputType === 'select') ? (string)($f['field_options'] ?? '') : '';
             $editAttrs = ' ' . inline_edit_attrs($module, $recordId, 'cf:' . $key, $rawVal, $inputType, '', $choices);
@@ -497,6 +505,122 @@ function compute_net_amount(float $contractAmount, float $taxAmount = 0.0): floa
  */
 function compute_amount_collected(float $contractAmount, float $percentage): float {
     return $contractAmount * ($percentage / 100.0);
+}
+
+/**
+ * Format manual VARCHAR(50) project_id cleanly for display
+ */
+function format_project_id($projectId): string {
+    return trim((string)$projectId);
+}
+
+/**
+ * Legacy stub (Project ID is now manually entered by the user)
+ */
+function get_next_project_id_preview(): string {
+    return '';
+}
+
+/**
+ * Compute Public / Gov't (DPWH) tax deduction: CONTRACT AMOUNT / 1.12 * 0.07 (exact 6.25%)
+ */
+function compute_public_tax_deduction(float $contractAmount): float {
+    if ($contractAmount <= 0) return 0.00;
+    return round(($contractAmount / 1.12) * 0.07, 2);
+}
+
+/**
+ * Compute % Collected safely against NET AMOUNT (signed, handles divide-by-zero)
+ */
+function compute_percent_collected(float $netAmount, float $amountCollected): float {
+    if (abs($netAmount) < 0.005) return 0.00;
+    return round(($amountCollected / $netAmount) * 100.0, 2);
+}
+
+/**
+ * Allowed project tax modes (projects.project_type)
+ */
+function get_project_types(): array {
+    return ['Public', 'Private', 'Manual'];
+}
+
+/**
+ * Strictly 4 unified billing/payment statuses (collection_payments.status)
+ */
+function get_payment_statuses(): array {
+    return ['For Billing', 'For Check Pickup', 'On Hold', 'Received'];
+}
+
+/**
+ * Pending (non-received) statuses
+ */
+function get_pending_payment_statuses(): array {
+    return ['For Billing', 'For Check Pickup', 'On Hold'];
+}
+
+/**
+ * Badge CSS class helper for unified payment/billing status
+ */
+function get_payment_status_badge_class(string $status): string {
+    switch ($status) {
+        case 'Received':
+            return 'badge-collected';
+        case 'For Check Pickup':
+            return 'badge-check-release';
+        case 'On Hold':
+            return 'badge-hold';
+        case 'For Billing':
+        default:
+            return 'badge-processing';
+    }
+}
+
+/**
+ * Strict real calendar date validator (YYYY-MM-DD) rejecting impossible dates (e.g. 2026-02-30)
+ * and nonsensical years outside [$minYear, $maxYear].
+ *
+ * Returns ['valid' => bool, 'error' => string, 'date' => ?string]
+ */
+function validate_calendar_date(?string $dateStr, int $minYear = 2000, int $maxYear = 2100): array {
+    $dateStr = trim((string)$dateStr);
+    if ($dateStr === '') {
+        return ['valid' => true, 'error' => '', 'date' => null];
+    }
+    if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $dateStr, $m)) {
+        return ['valid' => false, 'error' => "Invalid date format '{$dateStr}'. Expected YYYY-MM-DD.", 'date' => null];
+    }
+    $y = (int)$m[1];
+    $mo = (int)$m[2];
+    $d = (int)$m[3];
+    if ($y < $minYear || $y > $maxYear) {
+        return ['valid' => false, 'error' => "Date year ({$y}) must be between {$minYear} and {$maxYear}.", 'date' => null];
+    }
+    if (!checkdate($mo, $d, $y)) {
+        return ['valid' => false, 'error' => "Invalid calendar date '{$dateStr}'.", 'date' => null];
+    }
+    return ['valid' => true, 'error' => '', 'date' => sprintf('%04d-%02d-%02d', $y, $mo, $d)];
+}
+
+/**
+ * Legacy helper aliases kept for backward compatibility with existing check/tests
+ */
+function normalize_withholding_tax_rate($rawRate, bool $isPercentInput = false): float {
+    $val = floatval($rawRate);
+    if ($isPercentInput || $val > 1.0) {
+        $val = $val / 100.0;
+    }
+    return round(max(0.0, min(1.0, $val)), 4);
+}
+
+function compute_project_net_amount(float $contractAmount, float $withholdingTaxRate = DEFAULT_WITHHOLDING_TAX_RATE): float {
+    $rate = normalize_withholding_tax_rate($withholdingTaxRate, false);
+    return round(max(0.0, $contractAmount * (1.0 - $rate)), 2);
+}
+
+function compute_collected_pct_of_net(float $netAmount, float $totalCollected, bool $capAt100 = false): float {
+    if ($netAmount <= 0) return 0.0;
+    $pct = ($totalCollected / $netAmount) * 100.0;
+    return $capAt100 ? round(min(100.0, max(0.0, $pct)), 2) : round($pct, 2);
 }
 
 /**

@@ -4,6 +4,7 @@
  */
 
 require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/../includes/collections_service.php';
 
 function get_db(): PDO {
     static $pdo = null;
@@ -44,6 +45,9 @@ function get_db(): PDO {
 
             // Run incremental schema upgrades for existing databases
             ensure_schema_upgrades($pdo);
+
+            // Enforce Foreign Key constraints for normalized relationships
+            $pdo->exec('PRAGMA foreign_keys = ON;');
         } catch (PDOException $e) {
             die("Database Connection Error (SQLite): " . $e->getMessage());
         }
@@ -355,6 +359,15 @@ function ensure_schema_upgrades(PDO $pdo): void {
                 $pdo->rollBack();
             }
         }
+    }
+
+    // 9. Ensure 2-Table Project-ID-Centric Collections & Payments Schema (drops project_billings)
+    try {
+        if (function_exists('ensure_collections_v2_schema')) {
+            ensure_collections_v2_schema($pdo);
+        }
+    } catch (Exception $ex) {
+        // Continue safely
     }
 }
 
