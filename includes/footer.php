@@ -63,7 +63,7 @@
     }
     ?>
 
-    <script type="application/json" id="aarconProjectsCatalog"><?= json_encode($footerProjectsCatalog, JSON_UNESCAPED_UNICODE) ?></script>
+    <script type="application/json" id="aarconProjectsCatalog"><?= json_encode($footerProjectsCatalog, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?></script>
 
     <!-- Datalist for Remarks / Billing Stage -->
     <datalist id="paymentRemarksDatalist">
@@ -152,7 +152,7 @@
                         <!-- Amount -->
                         <div class="form-group">
                             <label class="form-label">Amount (<?= CURRENCY_SYMBOL ?>) <span class="req">*</span></label>
-                            <input type="number" step="0.01" name="amount" class="form-control" placeholder="0.00" required>
+                            <input type="number" step="0.01" min="0.01" max="999999999999.99" inputmode="decimal" name="amount" class="form-control" placeholder="0.00" data-money-input="1" required>
                         </div>
 
                         <!-- Payee / Supplier -->
@@ -407,7 +407,7 @@
                         <div class="form-group col-span-2">
                             <label class="form-label">Amount Needed (<?= CURRENCY_SYMBOL ?>) <span
                                     class="req">*</span></label>
-                            <input type="number" step="0.01" name="amount" class="form-control" placeholder="0.00" required>
+                            <input type="number" step="0.01" min="0.01" max="999999999999.99" inputmode="decimal" name="amount" class="form-control" placeholder="0.00" data-money-input="1" required>
                         </div>
                         <div class="form-group col-span-2">
                             <label class="form-label">Purpose / Description <span class="req">*</span></label>
@@ -464,8 +464,8 @@
 
                         <div class="form-group col-span-2">
                             <label class="form-label" for="addProjContractAmt">CONTRACT AMOUNT (<?= CURRENCY_SYMBOL ?>) <span class="req">*</span></label>
-                            <input type="number" step="0.01" min="0.01" name="contract_amount" id="addProjContractAmt"
-                                class="form-control" placeholder="Enter contract amount"
+                            <input type="number" step="0.01" min="0.01" max="999999999999.99" inputmode="decimal" name="contract_amount" id="addProjContractAmt"
+                                class="form-control" placeholder="Enter contract amount" data-money-input="1"
                                 style="font-family: var(--font-mono); font-weight: 700; font-size: 1rem;" required>
                         </div>
 
@@ -481,15 +481,15 @@
 
                         <div class="form-group">
                             <label class="form-label" for="addProjDeductions">DEDUCTIONS (<?= CURRENCY_SYMBOL ?>)</label>
-                            <input type="number" step="0.01" min="0" name="deductions" id="addProjDeductions"
-                                class="form-control" placeholder="Enter deductions" readonly
+                            <input type="number" step="0.01" min="0" max="999999999999.99" inputmode="decimal" name="deductions" id="addProjDeductions"
+                                class="form-control" placeholder="Enter deductions" data-money-input="1" data-allow-zero="1" readonly
                                 style="font-family: var(--font-mono); background: var(--bg-subtle);">
                         </div>
 
                         <div class="form-group">
                             <label class="form-label" for="addProjNetAmt">NET AMOUNT (<?= CURRENCY_SYMBOL ?>) <span class="req">*</span></label>
-                            <input type="number" step="0.01" min="0" name="net_amount" id="addProjNetAmt"
-                                class="form-control" placeholder="Enter net amount" readonly required
+                            <input type="number" step="0.01" min="0" max="999999999999.99" inputmode="decimal" name="net_amount" id="addProjNetAmt"
+                                class="form-control" placeholder="Enter net amount" data-money-input="1" data-allow-zero="1" readonly required
                                 style="font-family: var(--font-mono); font-weight: 800; color: #dc2626; background: var(--bg-subtle);">
                         </div>
 
@@ -543,8 +543,8 @@
 
                         <div class="form-group col-span-2">
                             <label class="form-label" for="editProjContractAmt">CONTRACT AMOUNT (<?= CURRENCY_SYMBOL ?>) <span class="req">*</span></label>
-                            <input type="number" step="0.01" min="0.01" name="contract_amount" id="editProjContractAmt"
-                                class="form-control" placeholder="Enter contract amount"
+                            <input type="number" step="0.01" min="0.01" max="999999999999.99" inputmode="decimal" name="contract_amount" id="editProjContractAmt"
+                                class="form-control" placeholder="Enter contract amount" data-money-input="1"
                                 style="font-family: var(--font-mono); font-weight: 700; font-size: 1rem;" required>
                         </div>
 
@@ -560,14 +560,14 @@
 
                         <div class="form-group">
                             <label class="form-label" for="editProjDeductions">DEDUCTIONS (<?= CURRENCY_SYMBOL ?>)</label>
-                            <input type="number" step="0.01" min="0" name="deductions" id="editProjDeductions"
-                                class="form-control" placeholder="Enter deductions" style="font-family: var(--font-mono);">
+                            <input type="number" step="0.01" min="0" max="999999999999.99" inputmode="decimal" name="deductions" id="editProjDeductions"
+                                class="form-control" placeholder="Enter deductions" data-money-input="1" data-allow-zero="1" style="font-family: var(--font-mono);">
                         </div>
 
                         <div class="form-group">
                             <label class="form-label" for="editProjNetAmt">NET AMOUNT (<?= CURRENCY_SYMBOL ?>) <span class="req">*</span></label>
-                            <input type="number" step="0.01" min="0" name="net_amount" id="editProjNetAmt"
-                                class="form-control" placeholder="Enter net amount"
+                            <input type="number" step="0.01" min="0" max="999999999999.99" inputmode="decimal" name="net_amount" id="editProjNetAmt"
+                                class="form-control" placeholder="Enter net amount" data-money-input="1" data-allow-zero="1"
                                 style="font-family: var(--font-mono); font-weight: 800; color: #dc2626;" required>
                         </div>
 
@@ -649,15 +649,15 @@
                         <!-- BILLING ON PROCESS & DEDUCTIONS (Blank by default — never auto-set to 0) -->
                         <div class="form-group">
                             <label class="form-label" for="mpBillingOnProcess">BILLING ON PROCESS (<?= CURRENCY_SYMBOL ?>) <span class="req">*</span></label>
-                            <input type="number" step="0.01" min="0" name="billing_on_process" id="mpBillingOnProcess"
-                                class="form-control" placeholder="Enter billing amount"
+                            <input type="number" step="0.01" min="0" max="999999999999.99" inputmode="decimal" name="billing_on_process" id="mpBillingOnProcess"
+                                class="form-control" placeholder="Enter billing amount" data-money-input="1" data-allow-zero="1"
                                 style="font-family: var(--font-mono); font-weight: 700; font-size: 1rem;" required>
                         </div>
 
                         <div class="form-group">
                             <label class="form-label" for="mpDeductions">DEDUCTIONS (<?= CURRENCY_SYMBOL ?>)</label>
-                            <input type="number" step="0.01" min="0" name="deductions" id="mpDeductions"
-                                class="form-control" placeholder="Enter deductions"
+                            <input type="number" step="0.01" min="0" max="999999999999.99" inputmode="decimal" name="deductions" id="mpDeductions"
+                                class="form-control" placeholder="Enter deductions" data-money-input="1" data-allow-zero="1"
                                 style="font-family: var(--font-mono);">
                         </div>
 
@@ -861,8 +861,8 @@
 
                         <div class="form-group">
                             <label class="form-label">Amount (<?= CURRENCY_SYMBOL ?>) <span class="req">*</span></label>
-                            <input type="number" step="0.01" name="amount" id="editCheckAmount" class="form-control"
-                                required>
+                            <input type="number" step="0.01" min="0.01" max="999999999999.99" inputmode="decimal" name="amount" id="editCheckAmount" class="form-control"
+                                data-money-input="1" required>
                         </div>
                         <div class="form-group">
                             <label class="form-label">Priority Status</label>
@@ -972,8 +972,8 @@
                         </div>
                         <div class="form-group">
                             <label class="form-label">Amount (<?= CURRENCY_SYMBOL ?>) <span class="req">*</span></label>
-                            <input type="number" step="0.01" name="amount" id="editCashAmount" class="form-control"
-                                required>
+                            <input type="number" step="0.01" min="0.01" max="999999999999.99" inputmode="decimal" name="amount" id="editCashAmount" class="form-control"
+                                data-money-input="1" required>
                         </div>
 
                         <div class="form-group col-span-2">
@@ -1055,7 +1055,7 @@
     ];
     ?>
     <script>
-        window.AARCON_INLINE_OPTIONS = <?= json_encode($inlineOptionsPayload, JSON_UNESCAPED_UNICODE) ?>;
+        window.AARCON_INLINE_OPTIONS = <?= json_encode($inlineOptionsPayload, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     </script>
 <?php endif; ?>
 

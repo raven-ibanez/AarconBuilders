@@ -359,9 +359,9 @@ function render_custom_fields_badges($customFieldsData): string {
     $html = '<div style="display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.35rem;">';
     foreach ($customFieldsData as $k => $v) {
         if ($v === '' || $v === null) continue;
-        $label = ucwords(str_replace(['_', '-'], ' ', $k));
+        $labelEsc = htmlspecialchars(ucwords(str_replace(['_', '-'], ' ', (string)$k)), ENT_QUOTES, 'UTF-8');
         $valEsc = htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
-        $html .= "<span class=\"badge\" style=\"background: rgba(0, 113, 227, 0.08); color: var(--apple-blue); font-size: 0.72rem; padding: 2px 7px; border: 1px solid rgba(0, 113, 227, 0.18); border-radius: 6px;\"><strong>{$label}:</strong> {$valEsc}</span>";
+        $html .= "<span class=\"badge\" style=\"background: rgba(0, 113, 227, 0.08); color: var(--apple-blue); font-size: 0.72rem; padding: 2px 7px; border: 1px solid rgba(0, 113, 227, 0.18); border-radius: 6px;\"><strong>{$labelEsc}:</strong> {$valEsc}</span>";
     }
     $html .= '</div>';
     return $html;
@@ -599,6 +599,69 @@ function validate_calendar_date(?string $dateStr, int $minYear = 2000, int $maxY
         return ['valid' => false, 'error' => "Invalid calendar date '{$dateStr}'.", 'date' => null];
     }
     return ['valid' => true, 'error' => '', 'date' => sprintf('%04d-%02d-%02d', $y, $mo, $d)];
+}
+
+/**
+ * Strict monetary amount validator and parser.
+ * Accepts formatted numbers (e.g. "1,250.50" or "₱ 1,250.50") and rejects
+ * non-numeric input, NaN/INF, scientific notation, >2 decimal places,
+ * invalid signs, and amounts exceeding storage precision.
+ *
+ * @return array{valid: bool, value: float, error: string, is_blank: bool}
+ */
+function validate_money_amount(
+    $rawValue,
+    string $fieldLabel = 'Amount',
+    bool $required = true,
+    bool $allowZero = false,
+    bool $allowNegative = false,
+    float $maxAmount = 999999999999.99
+): array {
+    $rawStr = trim((string)($rawValue ?? ''));
+    if ($rawStr === '') {
+        if ($required) {
+            return ['valid' => false, 'value' => 0.0, 'error' => "{$fieldLabel} is required.", 'is_blank' => true];
+        }
+        return ['valid' => true, 'value' => 0.0, 'error' => '', 'is_blank' => true];
+    }
+
+    // Strip thousands separators, spaces, and common currency symbols
+    $cleaned = str_replace([',', '₱', '$', ' '], '', $rawStr);
+    if ($cleaned === '' || !preg_match('/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/', $cleaned)) {
+        return ['valid' => false, 'value' => 0.0, 'error' => "{$fieldLabel} must be a valid monetary number (e.g. 1500.00).", 'is_blank' => false];
+    }
+
+    if (strpos($cleaned, '.') !== false) {
+        [, $decPart] = explode('.', $cleaned, 2);
+        if (strlen(rtrim($decPart, '0')) > 2) {
+            return ['valid' => false, 'value' => 0.0, 'error' => "{$fieldLabel} cannot have more than 2 decimal places (centavos).", 'is_blank' => false];
+        }
+    }
+
+    $num = (float)$cleaned;
+    if (!is_finite($num)) {
+        return ['valid' => false, 'value' => 0.0, 'error' => "{$fieldLabel} is out of valid numeric range.", 'is_blank' => false];
+    }
+
+    $num = round($num, 2);
+    if (abs($num) < 0.005) {
+        $num = 0.0;
+    }
+
+    if (!$allowNegative && $num < 0) {
+        return ['valid' => false, 'value' => 0.0, 'error' => "{$fieldLabel} cannot be negative.", 'is_blank' => false];
+    }
+    if (!$allowZero && !$allowNegative && $num <= 0) {
+        return ['valid' => false, 'value' => 0.0, 'error' => "{$fieldLabel} must be greater than ₱0.00 (minimum ₱0.01).", 'is_blank' => false];
+    }
+    if (!$allowZero && $allowNegative && abs($num) < 0.005) {
+        return ['valid' => false, 'value' => 0.0, 'error' => "{$fieldLabel} cannot be zero.", 'is_blank' => false];
+    }
+    if (abs($num) > $maxAmount) {
+        return ['valid' => false, 'value' => 0.0, 'error' => "{$fieldLabel} cannot exceed " . format_money($maxAmount) . ".", 'is_blank' => false];
+    }
+
+    return ['valid' => true, 'value' => $num, 'error' => '', 'is_blank' => false];
 }
 
 /**

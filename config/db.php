@@ -181,6 +181,16 @@ function ensure_schema_upgrades(PDO $pdo): void {
             sort_order INTEGER DEFAULT 0,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )");
+
+        $pdo->exec("CREATE TABLE IF NOT EXISTS login_attempts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            login_key VARCHAR(150) NOT NULL,
+            ip_address VARCHAR(64) NOT NULL,
+            attempted_at INTEGER NOT NULL,
+            is_success INTEGER NOT NULL DEFAULT 0
+        )");
+        $pdo->exec("CREATE INDEX IF NOT EXISTS idx_login_attempts_key_ip ON login_attempts(login_key, ip_address, attempted_at)");
+        $pdo->exec("CREATE INDEX IF NOT EXISTS idx_login_attempts_ip ON login_attempts(ip_address, attempted_at)");
     } catch (Exception $ex) {
         // Continue
     }

@@ -731,9 +731,9 @@ $amountWords = number_to_words_pesos($amountVal);
     </div>
 
     <script>
-        const rawPayee = <?= json_encode($check['payee'] ?? '') ?>;
-        const rawFigures = <?= json_encode($amountFigures) ?>;
-        const rawWords = <?= json_encode($amountWords) ?>;
+        const rawPayee = <?= json_encode($check['payee'] ?? '', JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+        const rawFigures = <?= json_encode($amountFigures, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+        const rawWords = <?= json_encode($amountWords, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
 
         function toggleCrossed(enabled) {
             document.body.classList.toggle('crossed-active', enabled);

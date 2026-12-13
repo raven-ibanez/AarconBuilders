@@ -21,6 +21,8 @@ document.addEventListener('DOMContentLoaded', () => {
     initCashTableFilteredTotal();
     initReportColumnToggles();
     initFlashAutoDismiss();
+    initConfirmForms();
+    initMoneyInputValidation();
     initAjaxForms();
     initExcelInlineEditing();
 });
@@ -146,6 +148,9 @@ function openModal(modalId) {
     if (modal) {
         modal.classList.add('active');
         document.body.style.overflow = 'hidden';
+        if (typeof refreshFormMoneyPreviews === 'function') {
+            refreshFormMoneyPreviews(modal);
+        }
         const firstInput = modal.querySelector('input:not([type="hidden"]), select, textarea');
         if (firstInput) setTimeout(() => firstInput.focus(), 100);
     }
@@ -1801,8 +1806,23 @@ function initExcelInlineEditing() {
             editor.className = 'inline-cell-editor';
             if (type === 'number') {
                 editor.step = '0.01';
+                const allowZeroInline = ['deductions', 'deduction', 'net_amount', 'billing_on_process', 'net_collections'].includes(field);
+                const maxInline = '999999999999.99';
+                editor.min = (allowZeroInline || field === 'contract_amount') ? '0' : '0.01';
+                editor.max = maxInline;
+                editor.inputMode = 'decimal';
+                if (!field.startsWith('cf:')) {
+                    editor.setAttribute('data-money-input', '1');
+                    if (allowZeroInline) {
+                        editor.setAttribute('data-allow-zero', '1');
+                    }
+                    editor.setAttribute('data-inline-money', '1');
+                }
             }
             editor.value = originalVal;
+            if (editor.getAttribute('data-money-input') === '1') {
+                editor.dataset.lastMoneyVal = originalVal;
+            }
         }
 
         el.innerHTML = '';
@@ -1859,6 +1879,19 @@ function initExcelInlineEditing() {
                     if (nextEl) openInlineEditor(nextEl);
                 }
                 return;
+            }
+
+            if (type === 'number' && !field.startsWith('cf:')) {
+                const allowZero = ['deductions', 'deduction', 'net_amount', 'billing_on_process', 'net_collections'].includes(field);
+                const maxAmt = 999999999999.99;
+                const moneyCheck = validateMoneyValue(newVal, 'Amount', allowZero, maxAmt);
+                if (!moneyCheck.valid) {
+                    finished = false;
+                    editor.style.borderColor = '#dc2626';
+                    editor.focus();
+                    showFlashBanner('danger', moneyCheck.error);
+                    return;
+                }
             }
 
             el.classList.add('inline-saving');
@@ -1993,7 +2026,9 @@ function showToast(type, message) {
     toast.style.zIndex = '3000';
     toast.style.boxShadow = 'var(--shadow-lg)';
     toast.style.maxWidth = '380px';
-    toast.innerHTML = `<span>${message}</span>`;
+    const span = document.createElement('span');
+    span.textContent = message == null ? '' : String(message);
+    toast.appendChild(span);
     document.body.appendChild(toast);
 
     setTimeout(() => {
@@ -2001,4 +2036,392 @@ function showToast(type, message) {
         toast.style.transition = 'opacity 0.5s ease';
         setTimeout(() => toast.remove(), 500);
     }, 3000);
+}
+
+function initConfirmForms() {
+    if (window._confirmFormsBound) return;
+    window._confirmFormsBound = true;
+
+    document.addEventListener('submit', (e) => {
+        const form = e.target;
+        if (!form || form.tagName !== 'FORM') return;
+        const msg = form.getAttribute('data-confirm');
+        if (!msg) return;
+        if (!window.confirm(msg)) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+        }
+    }, true);
+}
+
+// ==========================================
+// MONEY / CASH INPUT VALIDATION
+// ==========================================
+function validateMoneyValue(rawVal, label = 'Amount', allowZero = false, maxAmount = 999999999999.99) {
+    const cleaned = String(rawVal ?? '').trim().replace(/[,₱$\s]/g, '');
+    if (cleaned === '') {
+        return { valid: false, error: `${label} is required.` };
+    }
+    if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(cleaned)) {
+        return { valid: false, error: `${label} must be a valid non-negative monetary number (e.g. 1500.00).` };
+    }
+    const dotIdx = cleaned.indexOf('.');
+    if (dotIdx !== -1) {
+        const decPart = cleaned.slice(dotIdx + 1).replace(/0+$/, '');
+        if (decPart.length > 2) {
+            return { valid: false, error: `${label} cannot have more than 2 decimal places (centavos).` };
+        }
+    }
+    const num = parseFloat(cleaned);
+    if (!Number.isFinite(num)) {
+        return { valid: false, error: `${label} is out of valid numeric range.` };
+    }
+    if (num < 0) {
+        return { valid: false, error: `${label} cannot be negative.` };
+    }
+    if (!allowZero && num <= 0) {
+        return { valid: false, error: `${label} must be greater than ₱0.00 (minimum ₱0.01).` };
+    }
+    if (num > maxAmount) {
+        return { valid: false, error: `${label} cannot exceed ₱ ${maxAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.` };
+    }
+    return { valid: true, value: Math.round(num * 100) / 100, error: '' };
+}
+
+function getMoneyInputMax(input) {
+    const maxAttr = parseFloat(input.getAttribute('max') || '999999999999.99');
+    return Number.isFinite(maxAttr) ? maxAttr : 999999999999.99;
+}
+
+function formatMoneyCommaPreview(rawVal) {
+    const cleaned = String(rawVal ?? '').trim().replace(/[,₱$\s]/g, '');
+    if (cleaned === '' || !/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(cleaned)) {
+        return '';
+    }
+    const num = parseFloat(cleaned);
+    if (!Number.isFinite(num)) {
+        return '';
+    }
+    return '₱ ' + num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function updateMoneyCommaPreview(input, forceHide = false) {
+    if (!input || input.getAttribute('data-inline-money') === '1') return;
+    const group = input.closest('.form-group') || input.parentElement;
+    if (!group) return;
+
+    let previewEl = group.querySelector('.money-input-preview');
+    if (forceHide) {
+        if (previewEl) previewEl.style.display = 'none';
+        return;
+    }
+
+    const formatted = formatMoneyCommaPreview(input.value);
+    if (!formatted) {
+        if (previewEl) previewEl.style.display = 'none';
+        return;
+    }
+
+    if (!previewEl) {
+        previewEl = document.createElement('small');
+        previewEl.className = 'money-input-preview';
+        previewEl.style.cssText = 'display:block; color:#0f766e; font-family:var(--font-mono); font-size:0.76rem; font-weight:700; margin-top:0.25rem;';
+        const errEl = group.querySelector('.money-input-error');
+        if (errEl) {
+            group.insertBefore(previewEl, errEl);
+        } else {
+            group.appendChild(previewEl);
+        }
+    }
+    previewEl.textContent = `Amount: ${formatted}`;
+    previewEl.style.display = 'block';
+}
+
+function refreshFormMoneyPreviews(rootEl) {
+    if (!rootEl || typeof rootEl.querySelectorAll !== 'function') return;
+    rootEl.querySelectorAll('input[data-money-input="1"]').forEach(inp => {
+        if (String(inp.value ?? '').trim() === '') {
+            updateMoneyCommaPreview(inp, true);
+            const group = inp.closest('.form-group') || inp.parentElement;
+            const errEl = group ? group.querySelector('.money-input-error') : null;
+            if (errEl) errEl.style.display = 'none';
+            inp.setCustomValidity('');
+            inp.style.borderColor = '';
+        } else {
+            validateMoneyInputEl(inp);
+        }
+    });
+}
+
+function showMoneyStopperNotice(input, message) {
+    if (!input) return;
+    if (input.getAttribute('data-inline-money') === '1') {
+        input.style.borderColor = '#dc2626';
+        return;
+    }
+    const group = input.closest('.form-group') || input.parentElement;
+    if (!group) return;
+    let errEl = group.querySelector('.money-input-error');
+    if (!errEl) {
+        errEl = document.createElement('small');
+        errEl.className = 'money-input-error';
+        errEl.style.cssText = 'display:block; color:#dc2626; font-size:0.74rem; font-weight:600; margin-top:0.25rem;';
+        group.appendChild(errEl);
+    }
+    errEl.textContent = message;
+    errEl.style.display = 'block';
+    input.style.borderColor = '#dc2626';
+}
+
+function validateMoneyInputEl(input) {
+    if (!input) return true;
+    const raw = String(input.value ?? '').trim();
+    const isRequired = input.hasAttribute('required');
+    const allowZero = input.getAttribute('data-allow-zero') === '1';
+    const maxAmt = getMoneyInputMax(input);
+
+    const group = input.closest('.form-group') || input.parentElement;
+    let errEl = group ? group.querySelector('.money-input-error') : null;
+
+    if (raw === '' && !isRequired) {
+        input.setCustomValidity('');
+        input.style.borderColor = '';
+        if (errEl) errEl.style.display = 'none';
+        updateMoneyCommaPreview(input, true);
+        return true;
+    }
+
+    const labelEl = group ? group.querySelector('.form-label') : null;
+    const labelText = labelEl ? labelEl.textContent.replace('*', '').replace(/\(.*?\)/g, '').trim() : 'Amount';
+    const res = validateMoneyValue(raw, labelText || 'Amount', allowZero, maxAmt);
+
+    if (!res.valid) {
+        input.setCustomValidity(res.error);
+        showMoneyStopperNotice(input, res.error);
+        updateMoneyCommaPreview(input, true);
+        return false;
+    }
+
+    input.setCustomValidity('');
+    input.style.borderColor = '';
+    if (errEl) errEl.style.display = 'none';
+    updateMoneyCommaPreview(input);
+    return true;
+}
+
+function enforceMoneyInputStopper(input) {
+    if (!input || input.readOnly || input.disabled) return;
+    const raw = String(input.value ?? '');
+    if (raw === '') {
+        input.dataset.lastMoneyVal = '';
+        updateMoneyCommaPreview(input, true);
+        return;
+    }
+
+    const maxAmt = getMoneyInputMax(input);
+    const maxLabel = '₱ ' + maxAmt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    // Strip any stray non-digit/non-dot characters and keep only the first decimal point
+    let cleaned = raw.replace(/[^0-9.]/g, '');
+    const dotIdx = cleaned.indexOf('.');
+    let truncatedDecimals = false;
+    if (dotIdx !== -1) {
+        const intPart = cleaned.slice(0, dotIdx);
+        let decPart = cleaned.slice(dotIdx + 1).replace(/\./g, '');
+        if (decPart.length > 2) {
+            decPart = decPart.slice(0, 2);
+            truncatedDecimals = true;
+        }
+        cleaned = intPart + '.' + decPart;
+    }
+
+    if (cleaned !== raw) {
+        input.value = cleaned;
+        if (truncatedDecimals) {
+            showMoneyStopperNotice(input, 'Stopped at 2 decimal places (centavos).');
+        }
+    }
+
+    const num = parseFloat(cleaned);
+    if (Number.isFinite(num) && num > maxAmt) {
+        const prev = input.dataset.lastMoneyVal ?? '';
+        const prevNum = parseFloat(prev);
+        if (prev !== '' && Number.isFinite(prevNum) && prevNum <= maxAmt) {
+            input.value = prev;
+        } else {
+            input.value = maxAmt.toFixed(2);
+        }
+        showMoneyStopperNotice(input, `Stopped: Maximum allowed amount is ${maxLabel}.`);
+        updateMoneyCommaPreview(input);
+        return;
+    }
+
+    input.dataset.lastMoneyVal = input.value;
+    if (truncatedDecimals) {
+        input.setCustomValidity('');
+        updateMoneyCommaPreview(input);
+        return;
+    }
+    validateMoneyInputEl(input);
+}
+
+function initMoneyInputValidation() {
+    if (window._moneyValBound) return;
+    window._moneyValBound = true;
+
+    const isMoneyTarget = (el) => el && el.tagName === 'INPUT' && (el.getAttribute('data-money-input') === '1' || (el.classList.contains('inline-cell-editor') && el.type === 'number'));
+
+    // Track initial good value on focus (e.g. when opening Edit modals)
+    document.addEventListener('focusin', (e) => {
+        const inp = e.target;
+        if (!isMoneyTarget(inp)) return;
+        inp.dataset.lastMoneyVal = inp.value || '';
+        inp.dataset.hasTrailingDot = '0';
+    });
+
+    // Hard typing stopper: allow digits, single decimal point, navigation, and shortcuts only
+    document.addEventListener('keydown', (e) => {
+        const inp = e.target;
+        if (!isMoneyTarget(inp) || inp.readOnly || inp.disabled) return;
+
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        const navKeys = ['Backspace', 'Delete', 'Tab', 'Enter', 'Escape', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
+        if (navKeys.includes(e.key)) {
+            if (e.key === 'Backspace' || e.key === 'Delete') {
+                inp.dataset.hasTrailingDot = '0';
+            }
+            return;
+        }
+
+        if (e.key.length === 1) {
+            if (!/^[0-9.]$/.test(e.key)) {
+                e.preventDefault();
+                return;
+            }
+            const curVal = String(inp.value ?? '');
+            if (e.key === '.') {
+                if (curVal.includes('.') || inp.dataset.hasTrailingDot === '1') {
+                    e.preventDefault();
+                    return;
+                }
+                inp.dataset.hasTrailingDot = '1';
+                return;
+            }
+            inp.dataset.hasTrailingDot = '0';
+
+            // Stop typing a 3rd decimal digit when caret isn't replacing a selection
+            const dotPos = curVal.indexOf('.');
+            if (dotPos !== -1 && curVal.slice(dotPos + 1).length >= 2) {
+                // Only block if input value is already 2 decimals and browser isn't replacing full selection
+                if (inp.type !== 'text' || inp.selectionStart === inp.selectionEnd) {
+                    // Let input stopper clamp/handle selection replacement cleanly if text was selected
+                    if (inp.dataset.allSelected !== '1') {
+                        // In number inputs, check via enforceMoneyInputStopper on input as safety net
+                    }
+                }
+            }
+        }
+    });
+
+    // Block invalid / over-limit / >2-decimal pastes immediately
+    document.addEventListener('paste', (e) => {
+        const inp = e.target;
+        if (!isMoneyTarget(inp) || inp.readOnly || inp.disabled) return;
+
+        const pasted = (e.clipboardData || window.clipboardData)?.getData('text') ?? '';
+        const cleaned = pasted.trim().replace(/[,₱$\s]/g, '');
+        const maxAmt = getMoneyInputMax(inp);
+        const maxLabel = '₱ ' + maxAmt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+        if (!/^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(cleaned)) {
+            e.preventDefault();
+            showMoneyStopperNotice(inp, 'Stopped: Paste a valid positive amount with up to 2 decimal places.');
+            return;
+        }
+        const num = parseFloat(cleaned);
+        if (!Number.isFinite(num) || num > maxAmt) {
+            e.preventDefault();
+            showMoneyStopperNotice(inp, `Stopped: Pasted amount exceeds maximum (${maxLabel}).`);
+            return;
+        }
+
+        e.preventDefault();
+        inp.value = cleaned;
+        inp.dataset.lastMoneyVal = cleaned;
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    // Real-time input stopper + validation + live comma preview sync
+    document.addEventListener('input', (e) => {
+        const inp = e.target;
+        if (isMoneyTarget(inp)) {
+            enforceMoneyInputStopper(inp);
+            if (inp.form) {
+                setTimeout(() => refreshFormMoneyPreviews(inp.form), 0);
+            }
+        }
+    });
+
+    // Sync auto-computed tax/net previews when tax mode buttons are clicked
+    document.addEventListener('click', (e) => {
+        const taxBtn = e.target.closest('.tax-mode-btn');
+        if (taxBtn) {
+            const form = taxBtn.closest('form');
+            if (form) {
+                setTimeout(() => refreshFormMoneyPreviews(form), 0);
+            }
+        }
+    });
+
+    // Clear stopper errors and comma previews when a form resets
+    document.addEventListener('reset', (e) => {
+        const form = e.target;
+        if (!form || form.tagName !== 'FORM') return;
+        form.querySelectorAll('.money-input-error, .money-input-preview').forEach(el => { el.style.display = 'none'; });
+        form.querySelectorAll('input[data-money-input="1"]').forEach(inp => {
+            inp.setCustomValidity('');
+            inp.style.borderColor = '';
+            inp.dataset.lastMoneyVal = '';
+            inp.dataset.hasTrailingDot = '0';
+        });
+    });
+
+    document.addEventListener('blur', (e) => {
+        const inp = e.target;
+        if (inp && inp.tagName === 'INPUT' && inp.getAttribute('data-money-input') === '1') {
+            if (validateMoneyInputEl(inp) && !inp.readOnly && inp.value.trim() !== '') {
+                const num = parseFloat(inp.value);
+                if (Number.isFinite(num)) {
+                    inp.value = num.toFixed(2);
+                    inp.dataset.lastMoneyVal = inp.value;
+                }
+            }
+        }
+    }, true);
+
+    // Capture-phase submit guard across all forms containing money inputs
+    document.addEventListener('submit', (e) => {
+        const form = e.target;
+        if (!form || form.tagName !== 'FORM') return;
+        const moneyInputs = form.querySelectorAll('input[data-money-input="1"]');
+        if (moneyInputs.length === 0) return;
+
+        let firstInvalid = null;
+        moneyInputs.forEach(inp => {
+            if (inp.disabled) return;
+            if (!validateMoneyInputEl(inp) && !firstInvalid) {
+                firstInvalid = inp;
+            }
+        });
+
+        if (firstInvalid) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            const modalEl = form.closest('.modal-overlay');
+            if (modalEl && typeof showModalAlert === 'function') {
+                showModalAlert(modalEl, 'danger', firstInvalid.validationMessage || 'Please enter a valid monetary amount.');
+            }
+            firstInvalid.focus();
+        }
+    }, true);
 }

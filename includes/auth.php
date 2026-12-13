@@ -101,26 +101,249 @@ function require_accountant(): void {
     }
 }
 
+if (!defined('LOGIN_RATE_LIMIT_MAX_ATTEMPTS')) {
+    define('LOGIN_RATE_LIMIT_MAX_ATTEMPTS', 5);
+}
+if (!defined('LOGIN_RATE_LIMIT_IP_MAX_ATTEMPTS')) {
+    define('LOGIN_RATE_LIMIT_IP_MAX_ATTEMPTS', 5);
+}
+if (!defined('LOGIN_RATE_LIMIT_GLOBAL_ACCOUNT_MAX_ATTEMPTS')) {
+    define('LOGIN_RATE_LIMIT_GLOBAL_ACCOUNT_MAX_ATTEMPTS', 10);
+}
+if (!defined('LOGIN_RATE_LIMIT_WINDOW_SECONDS')) {
+    define('LOGIN_RATE_LIMIT_WINDOW_SECONDS', 900); // 15 minutes
+}
+
+/**
+ * Determine client IP address safely (without trusting spoofable proxy headers)
+ */
+function get_client_ip(): string {
+    $ip = trim((string)($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1'));
+    return substr($ip !== '' ? $ip : '127.0.0.1', 0, 64);
+}
+
+/**
+ * Ensure login_attempts table exists (SQLite & MySQL compatible)
+ */
+function ensure_login_attempts_table(PDO $db): void {
+    static $ready = false;
+    if ($ready) {
+        return;
+    }
+    $ready = true;
+    try {
+        if (defined('DB_DRIVER') && DB_DRIVER === 'mysql') {
+            $db->exec("CREATE TABLE IF NOT EXISTS login_attempts (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                login_key VARCHAR(150) NOT NULL,
+                ip_address VARCHAR(64) NOT NULL,
+                attempted_at INT NOT NULL,
+                is_success TINYINT(1) NOT NULL DEFAULT 0,
+                INDEX idx_login_attempts_key_ip (login_key, ip_address, attempted_at),
+                INDEX idx_login_attempts_ip (ip_address, attempted_at)
+            )");
+        } else {
+            $db->exec("CREATE TABLE IF NOT EXISTS login_attempts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                login_key VARCHAR(150) NOT NULL,
+                ip_address VARCHAR(64) NOT NULL,
+                attempted_at INTEGER NOT NULL,
+                is_success INTEGER NOT NULL DEFAULT 0
+            )");
+            $db->exec("CREATE INDEX IF NOT EXISTS idx_login_attempts_key_ip ON login_attempts(login_key, ip_address, attempted_at)");
+            $db->exec("CREATE INDEX IF NOT EXISTS idx_login_attempts_ip ON login_attempts(ip_address, attempted_at)");
+        }
+    } catch (Exception $e) {
+        // Non-fatal fallback
+    }
+}
+
+/**
+ * Format remaining cooldown seconds as human-readable text
+ */
+function format_rate_limit_wait(int $seconds): string {
+    $seconds = max(1, $seconds);
+    $mins = (int)floor($seconds / 60);
+    $secs = $seconds % 60;
+    if ($mins > 0 && $secs > 0) {
+        return "{$mins} minute(s) and {$secs} second(s)";
+    }
+    if ($mins > 0) {
+        return "{$mins} minute(s)";
+    }
+    return "{$secs} second(s)";
+}
+
+/**
+ * Check whether login attempts for (username, IP) or IP exceed the rate limit window
+ */
+function check_login_rate_limit(string $usernameOrEmail, ?string $ip = null): array {
+    $db = get_db();
+    ensure_login_attempts_table($db);
+
+    $loginKey = strtolower(trim($usernameOrEmail));
+    $clientIp = $ip ?? get_client_ip();
+    $now = time();
+    $windowStart = $now - LOGIN_RATE_LIMIT_WINDOW_SECONDS;
+
+    try {
+        // Prune expired attempts outside the sliding window
+        $pruneStmt = $db->prepare('DELETE FROM login_attempts WHERE attempted_at < ?');
+        $pruneStmt->execute([$windowStart]);
+
+        // 1. Check per-account + IP limit
+        $acctStmt = $db->prepare('SELECT COUNT(*) AS cnt, MIN(attempted_at) AS oldest FROM login_attempts WHERE login_key = ? AND ip_address = ? AND is_success = 0 AND attempted_at >= ?');
+        $acctStmt->execute([$loginKey, $clientIp, $windowStart]);
+        $acctRow = $acctStmt->fetch(PDO::FETCH_ASSOC);
+        $acctCount = (int)($acctRow['cnt'] ?? 0);
+
+        if ($acctCount >= LOGIN_RATE_LIMIT_MAX_ATTEMPTS) {
+            $oldest = (int)($acctRow['oldest'] ?? $now);
+            $retryAfter = max(1, ($oldest + LOGIN_RATE_LIMIT_WINDOW_SECONDS) - $now);
+            return [
+                'allowed'            => false,
+                'retry_after'        => $retryAfter,
+                'remaining_attempts' => 0,
+                'message'            => 'Too many failed login attempts for this account. Please wait ' . format_rate_limit_wait($retryAfter) . ' before trying again.'
+            ];
+        }
+
+        // 2. Check IP-wide brute-force / username-spraying limit
+        $ipStmt = $db->prepare('SELECT COUNT(*) AS cnt, MIN(attempted_at) AS oldest FROM login_attempts WHERE ip_address = ? AND is_success = 0 AND attempted_at >= ?');
+        $ipStmt->execute([$clientIp, $windowStart]);
+        $ipRow = $ipStmt->fetch(PDO::FETCH_ASSOC);
+        $ipCount = (int)($ipRow['cnt'] ?? 0);
+
+        if ($ipCount >= LOGIN_RATE_LIMIT_IP_MAX_ATTEMPTS) {
+            $oldest = (int)($ipRow['oldest'] ?? $now);
+            $retryAfter = max(1, ($oldest + LOGIN_RATE_LIMIT_WINDOW_SECONDS) - $now);
+            return [
+                'allowed'            => false,
+                'retry_after'        => $retryAfter,
+                'remaining_attempts' => 0,
+                'message'            => 'Too many failed login attempts from your network address. Please wait ' . format_rate_limit_wait($retryAfter) . ' before trying again.'
+            ];
+        }
+
+        // 3. Check global per-account limit across distributed IPs
+        $globStmt = $db->prepare('SELECT COUNT(*) AS cnt, MIN(attempted_at) AS oldest FROM login_attempts WHERE login_key = ? AND is_success = 0 AND attempted_at >= ?');
+        $globStmt->execute([$loginKey, $windowStart]);
+        $globRow = $globStmt->fetch(PDO::FETCH_ASSOC);
+        $globCount = (int)($globRow['cnt'] ?? 0);
+
+        if ($globCount >= LOGIN_RATE_LIMIT_GLOBAL_ACCOUNT_MAX_ATTEMPTS) {
+            $oldest = (int)($globRow['oldest'] ?? $now);
+            $retryAfter = max(1, ($oldest + LOGIN_RATE_LIMIT_WINDOW_SECONDS) - $now);
+            return [
+                'allowed'            => false,
+                'retry_after'        => $retryAfter,
+                'remaining_attempts' => 0,
+                'message'            => 'Too many failed login attempts for this account. Please wait ' . format_rate_limit_wait($retryAfter) . ' before trying again.'
+            ];
+        }
+
+        $acctRemaining = max(0, LOGIN_RATE_LIMIT_MAX_ATTEMPTS - $acctCount);
+        $ipRemaining   = max(0, LOGIN_RATE_LIMIT_IP_MAX_ATTEMPTS - $ipCount);
+
+        return [
+            'allowed'            => true,
+            'retry_after'        => 0,
+            'remaining_attempts' => min($acctRemaining, $ipRemaining),
+            'message'            => ''
+        ];
+    } catch (Exception $e) {
+        return [
+            'allowed'            => true,
+            'retry_after'        => 0,
+            'remaining_attempts' => min(LOGIN_RATE_LIMIT_MAX_ATTEMPTS, LOGIN_RATE_LIMIT_IP_MAX_ATTEMPTS),
+            'message'            => ''
+        ];
+    }
+}
+
+/**
+ * Record a failed login attempt or clear failures on successful login
+ */
+function record_login_attempt(string $usernameOrEmail, bool $success, ?string $ip = null): int {
+    $db = get_db();
+    ensure_login_attempts_table($db);
+
+    $loginKey = strtolower(trim($usernameOrEmail));
+    $clientIp = $ip ?? get_client_ip();
+
+    try {
+        if ($success) {
+            $delStmt = $db->prepare('DELETE FROM login_attempts WHERE (login_key = ? OR ip_address = ?) AND is_success = 0');
+            $delStmt->execute([$loginKey, $clientIp]);
+            return min(LOGIN_RATE_LIMIT_MAX_ATTEMPTS, LOGIN_RATE_LIMIT_IP_MAX_ATTEMPTS);
+        }
+
+        $insStmt = $db->prepare('INSERT INTO login_attempts (login_key, ip_address, attempted_at, is_success) VALUES (?, ?, ?, 0)');
+        $insStmt->execute([$loginKey, $clientIp, time()]);
+
+        $windowStart = time() - LOGIN_RATE_LIMIT_WINDOW_SECONDS;
+        $cntStmt = $db->prepare('SELECT COUNT(*) FROM login_attempts WHERE login_key = ? AND ip_address = ? AND is_success = 0 AND attempted_at >= ?');
+        $cntStmt->execute([$loginKey, $clientIp, $windowStart]);
+        $acctFails = (int)$cntStmt->fetchColumn();
+
+        $ipStmt = $db->prepare('SELECT COUNT(*) FROM login_attempts WHERE ip_address = ? AND is_success = 0 AND attempted_at >= ?');
+        $ipStmt->execute([$clientIp, $windowStart]);
+        $ipFails = (int)$ipStmt->fetchColumn();
+
+        $acctRemaining = max(0, LOGIN_RATE_LIMIT_MAX_ATTEMPTS - $acctFails);
+        $ipRemaining   = max(0, LOGIN_RATE_LIMIT_IP_MAX_ATTEMPTS - $ipFails);
+        return min($acctRemaining, $ipRemaining);
+    } catch (Exception $e) {
+        return min(LOGIN_RATE_LIMIT_MAX_ATTEMPTS, LOGIN_RATE_LIMIT_IP_MAX_ATTEMPTS);
+    }
+}
+
 /**
  * Authenticate a user by username/email and password
  */
 function authenticate_user(string $usernameOrEmail, string $password): array {
     $db = get_db();
-    
+    $loginTrimmed = trim($usernameOrEmail);
+    $clientIp = get_client_ip();
+
+    $rateCheck = check_login_rate_limit($loginTrimmed, $clientIp);
+    if (!$rateCheck['allowed']) {
+        try {
+            $logStmt = $db->prepare('INSERT INTO audit_logs (action_type, module, record_id, description) VALUES ("LOGIN_BLOCKED", "AUTH", 0, ?)');
+            $logStmt->execute(["Rate limit enforced for '{$loginTrimmed}' from IP {$clientIp}."]);
+        } catch (Exception $e) {
+            // Silently continue
+        }
+        return [
+            'success'      => false,
+            'rate_limited' => true,
+            'retry_after'  => $rateCheck['retry_after'],
+            'message'      => $rateCheck['message']
+        ];
+    }
+
     $stmt = $db->prepare('SELECT * FROM users WHERE (LOWER(username) = LOWER(:login) OR LOWER(email) = LOWER(:login)) LIMIT 1');
-    $stmt->execute([':login' => trim($usernameOrEmail)]);
+    $stmt->execute([':login' => $loginTrimmed]);
     $user = $stmt->fetch();
 
-    if (!$user) {
-        return ['success' => false, 'message' => 'No account found with that username or email.'];
+    $isValidUser = $user
+        && ($user['status'] === 'active')
+        && password_verify($password, $user['password']);
+
+    if (!$isValidUser) {
+        $remaining = record_login_attempt($loginTrimmed, false, $clientIp);
+        $suffix = $remaining > 0 ? " ({$remaining} attempt(s) remaining)" : ' (Account temporarily locked for 15 minutes)';
+        return [
+            'success'      => false,
+            'rate_limited' => ($remaining === 0),
+            'message'      => 'Invalid username or password.' . $suffix
+        ];
     }
 
-    if ($user['status'] !== 'active') {
-        return ['success' => false, 'message' => 'This account has been deactivated. Please contact an administrator.'];
-    }
-
-    if (!password_verify($password, $user['password'])) {
-        return ['success' => false, 'message' => 'Incorrect password. Please try again.'];
+    // Clear failed login attempts and rotate session ID on successful login
+    record_login_attempt($loginTrimmed, true, $clientIp);
+    if (session_status() === PHP_SESSION_ACTIVE && !headers_sent()) {
+        session_regenerate_id(true);
     }
 
     // Update last login timestamp

@@ -27,8 +27,9 @@ function handle_collections_v2_action(PDO $db, string $action, string $redirectU
             if ($projectName === '') {
                 respond(false, 'Project Name is required.', [], $redirectUrl, 422);
             }
-            if (!isset($_POST['contract_amount']) || $_POST['contract_amount'] === '' || !is_numeric($_POST['contract_amount'])) {
-                respond(false, 'Contract Amount is required and must be a valid number.', [], $redirectUrl, 422);
+            $contractCheck = validate_money_amount($_POST['contract_amount'] ?? '', 'Contract Amount', true, false, false, 999999999999.99);
+            if (!$contractCheck['valid']) {
+                respond(false, 'Validation Error: ' . $contractCheck['error'], [], $redirectUrl, 422);
             }
 
             // Enforce uniqueness (case-insensitive)
@@ -38,19 +39,19 @@ function handle_collections_v2_action(PDO $db, string $action, string $redirectU
                 respond(false, "Project ID '{$projectId}' already exists. Please enter a unique Project ID.", ['field' => 'project_id'], $redirectUrl, 422);
             }
 
-            $contractAmount = floatval($_POST['contract_amount']);
+            $contractAmount = $contractCheck['value'];
 
             // Blank deductions safely treated as null (-> 0.00 in compute_project_tax_and_net)
-            $rawNet = trim((string)($_POST['net_amount'] ?? ''));
-            $rawDed = trim((string)($_POST['deductions'] ?? ''));
-            if ($rawNet !== '' && !is_numeric($rawNet)) {
-                respond(false, 'Net Amount must be a valid number.', [], $redirectUrl, 422);
+            $netCheck = validate_money_amount($_POST['net_amount'] ?? '', 'Net Amount', false, true, false, 999999999999.99);
+            if (!$netCheck['valid']) {
+                respond(false, 'Validation Error: ' . $netCheck['error'], [], $redirectUrl, 422);
             }
-            if ($rawDed !== '' && !is_numeric($rawDed)) {
-                respond(false, 'Deductions must be a valid non-negative number.', [], $redirectUrl, 422);
+            $dedCheck = validate_money_amount($_POST['deductions'] ?? '', 'Deductions', false, true, false, 999999999999.99);
+            if (!$dedCheck['valid']) {
+                respond(false, 'Validation Error: ' . $dedCheck['error'], [], $redirectUrl, 422);
             }
-            $manualNet        = ($rawNet !== '') ? floatval($rawNet) : null;
-            $manualDeductions = ($rawDed !== '') ? floatval($rawDed) : null;
+            $manualNet        = !$netCheck['is_blank'] ? $netCheck['value'] : null;
+            $manualDeductions = !$dedCheck['is_blank'] ? $dedCheck['value'] : null;
             $manualSource     = trim((string)($_POST['manual_source'] ?? 'net'));
 
             $calc = compute_project_tax_and_net($contractAmount, $projectType, $manualNet, $manualDeductions, $manualSource);
@@ -133,8 +134,9 @@ function handle_collections_v2_action(PDO $db, string $action, string $redirectU
             if ($projectName === '') {
                 respond(false, 'Project Name is required.', [], $redirectUrl, 422);
             }
-            if (!isset($_POST['contract_amount']) || $_POST['contract_amount'] === '' || !is_numeric($_POST['contract_amount'])) {
-                respond(false, 'Contract Amount is required and must be a valid number.', [], $redirectUrl, 422);
+            $contractCheck = validate_money_amount($_POST['contract_amount'] ?? '', 'Contract Amount', true, false, false, 999999999999.99);
+            if (!$contractCheck['valid']) {
+                respond(false, 'Validation Error: ' . $contractCheck['error'], [], $redirectUrl, 422);
             }
 
             $existStmt = $db->prepare('SELECT * FROM projects WHERE project_id = ? LIMIT 1');
@@ -153,17 +155,17 @@ function handle_collections_v2_action(PDO $db, string $action, string $redirectU
                 }
             }
 
-            $contractAmount = floatval($_POST['contract_amount']);
-            $rawNet = trim((string)($_POST['net_amount'] ?? ''));
-            $rawDed = trim((string)($_POST['deductions'] ?? ''));
-            if ($rawNet !== '' && !is_numeric($rawNet)) {
-                respond(false, 'Net Amount must be a valid number.', [], $redirectUrl, 422);
+            $contractAmount = $contractCheck['value'];
+            $netCheck = validate_money_amount($_POST['net_amount'] ?? '', 'Net Amount', false, true, false, 999999999999.99);
+            if (!$netCheck['valid']) {
+                respond(false, 'Validation Error: ' . $netCheck['error'], [], $redirectUrl, 422);
             }
-            if ($rawDed !== '' && !is_numeric($rawDed)) {
-                respond(false, 'Deductions must be a valid non-negative number.', [], $redirectUrl, 422);
+            $dedCheck = validate_money_amount($_POST['deductions'] ?? '', 'Deductions', false, true, false, 999999999999.99);
+            if (!$dedCheck['valid']) {
+                respond(false, 'Validation Error: ' . $dedCheck['error'], [], $redirectUrl, 422);
             }
-            $manualNet        = ($rawNet !== '') ? floatval($rawNet) : null;
-            $manualDeductions = ($rawDed !== '') ? floatval($rawDed) : null;
+            $manualNet        = !$netCheck['is_blank'] ? $netCheck['value'] : null;
+            $manualDeductions = !$dedCheck['is_blank'] ? $dedCheck['value'] : null;
             $manualSource     = trim((string)($_POST['manual_source'] ?? 'net'));
 
             $calc = compute_project_tax_and_net($contractAmount, $projectType, $manualNet, $manualDeductions, $manualSource);
@@ -277,23 +279,18 @@ function handle_collections_v2_action(PDO $db, string $action, string $redirectU
                 respond(false, 'A payment must be linked to an existing Project ID and Project Name.', [], $redirectUrl, 422);
             }
 
-            if (!isset($_POST['billing_on_process']) || trim((string)$_POST['billing_on_process']) === '' || !is_numeric($_POST['billing_on_process'])) {
-                respond(false, 'BILLING ON PROCESS is required and must be a valid non-negative amount.', [], $redirectUrl, 422);
+            $bopCheck = validate_money_amount($_POST['billing_on_process'] ?? '', 'BILLING ON PROCESS', true, true, false, 999999999999.99);
+            if (!$bopCheck['valid']) {
+                respond(false, 'Validation Error: ' . $bopCheck['error'], [], $redirectUrl, 422);
             }
-            $billingOnProcess = round(floatval($_POST['billing_on_process']), 2);
-            if ($billingOnProcess < 0) {
-                respond(false, 'BILLING ON PROCESS cannot be negative.', [], $redirectUrl, 422);
-            }
+            $billingOnProcess = $bopCheck['value'];
 
             // Blank deductions safely treated as 0.00
-            $dedRaw = trim((string)($_POST['deductions'] ?? ''));
-            if ($dedRaw !== '' && !is_numeric($dedRaw)) {
-                respond(false, 'DEDUCTIONS must be a valid non-negative number.', [], $redirectUrl, 422);
+            $dedCheck = validate_money_amount($_POST['deductions'] ?? '', 'DEDUCTIONS', false, true, false, 999999999999.99);
+            if (!$dedCheck['valid']) {
+                respond(false, 'Validation Error: ' . $dedCheck['error'], [], $redirectUrl, 422);
             }
-            $deductions = round($dedRaw === '' ? 0.00 : floatval($dedRaw), 2);
-            if ($deductions < 0) {
-                respond(false, 'DEDUCTIONS cannot be negative.', [], $redirectUrl, 422);
-            }
+            $deductions = $dedCheck['value'];
 
             // Signed NET COLLECTION = BILLING ON PROCESS - DEDUCTIONS (NEGATIVE VALUES ALLOWED)
             $netCollection = round($billingOnProcess - $deductions, 2);
@@ -442,22 +439,17 @@ function handle_collections_v2_action(PDO $db, string $action, string $redirectU
                 respond(false, 'A payment must be linked to an existing Project ID and Project Name.', [], $redirectUrl, 422);
             }
 
-            if (!isset($_POST['billing_on_process']) || trim((string)$_POST['billing_on_process']) === '' || !is_numeric($_POST['billing_on_process'])) {
-                respond(false, 'BILLING ON PROCESS is required and must be a valid non-negative amount.', [], $redirectUrl, 422);
+            $bopCheck = validate_money_amount($_POST['billing_on_process'] ?? '', 'BILLING ON PROCESS', true, true, false, 999999999999.99);
+            if (!$bopCheck['valid']) {
+                respond(false, 'Validation Error: ' . $bopCheck['error'], [], $redirectUrl, 422);
             }
-            $billingOnProcess = round(floatval($_POST['billing_on_process']), 2);
-            if ($billingOnProcess < 0) {
-                respond(false, 'BILLING ON PROCESS cannot be negative.', [], $redirectUrl, 422);
-            }
+            $billingOnProcess = $bopCheck['value'];
 
-            $dedRaw = trim((string)($_POST['deductions'] ?? ''));
-            if ($dedRaw !== '' && !is_numeric($dedRaw)) {
-                respond(false, 'DEDUCTIONS must be a valid non-negative number.', [], $redirectUrl, 422);
+            $dedCheck = validate_money_amount($_POST['deductions'] ?? '', 'DEDUCTIONS', false, true, false, 999999999999.99);
+            if (!$dedCheck['valid']) {
+                respond(false, 'Validation Error: ' . $dedCheck['error'], [], $redirectUrl, 422);
             }
-            $deductions = round($dedRaw === '' ? 0.00 : floatval($dedRaw), 2);
-            if ($deductions < 0) {
-                respond(false, 'DEDUCTIONS cannot be negative.', [], $redirectUrl, 422);
-            }
+            $deductions = $dedCheck['value'];
 
             $netCollection = round($billingOnProcess - $deductions, 2);
 
@@ -801,7 +793,12 @@ function handle_inline_collections_v2_cell(PDO $db, string $module, string $reco
                 $cidVal = ($value !== '') ? $value : null;
                 $db->prepare('UPDATE projects SET contract_id = ?, updated_at = CURRENT_TIMESTAMP WHERE project_id = ?')->execute([$cidVal, $recordIdRaw]);
             } elseif ($field === 'contract_amount') {
-                $num = round(floatval(str_replace([',', '₱', '$', ' '], '', $value)), 2);
+                $amtCheck = validate_money_amount($value, 'Contract Amount', true, false, false, 999999999999.99);
+                if (!$amtCheck['valid']) {
+                    $db->rollBack();
+                    respond(false, 'Validation Error: ' . $amtCheck['error'], [], $redirectUrl, 422);
+                }
+                $num = $amtCheck['value'];
                 $pType = $row['project_type'] ?? 'Public';
                 $manualNet = ($pType === 'Manual') ? min($num, (float)$row['net_amount']) : null;
                 $calc = compute_project_tax_and_net($num, $pType, $manualNet, null, 'net');
@@ -812,7 +809,12 @@ function handle_inline_collections_v2_cell(PDO $db, string $module, string $reco
                 $db->prepare('UPDATE projects SET contract_amount = ?, deduction_rate = ?, deductions = ?, net_amount = ?, updated_at = CURRENT_TIMESTAMP WHERE project_id = ?')
                    ->execute([$calc['contract_amount'], $calc['deduction_rate'], $calc['deductions'], $calc['net_amount'], $recordIdRaw]);
             } elseif ($field === 'net_amount') {
-                $num = round(floatval(str_replace([',', '₱', '$', ' '], '', $value)), 2);
+                $amtCheck = validate_money_amount($value, 'Net Amount', true, true, false, 999999999999.99);
+                if (!$amtCheck['valid']) {
+                    $db->rollBack();
+                    respond(false, 'Validation Error: ' . $amtCheck['error'], [], $redirectUrl, 422);
+                }
+                $num = $amtCheck['value'];
                 $calc = compute_project_tax_and_net((float)$row['contract_amount'], 'Manual', $num, null, 'net');
                 if (!$calc['valid']) {
                     $db->rollBack();

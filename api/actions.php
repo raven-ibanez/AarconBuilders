@@ -93,7 +93,11 @@ try {
             $bankName        = trim($_POST['bank_name'] ?? '');
             $accountNo       = trim($_POST['account_number'] ?? '');
             $payee           = trim($_POST['payee'] ?? '');
-            $amount          = floatval($_POST['amount'] ?? 0);
+            $amtCheck        = validate_money_amount($_POST['amount'] ?? '', 'Check Amount', true, false, false, 999999999999.99);
+            if (!$amtCheck['valid']) {
+                respond(false, 'Validation Error: ' . $amtCheck['error'], [], $redirectUrl, 422);
+            }
+            $amount          = $amtCheck['value'];
             $issueDate       = trim($_POST['issue_date'] ?? '');
             $checkDate       = trim($_POST['check_date'] ?? '');
             $category        = trim($_POST['category'] ?? 'Materials');
@@ -257,7 +261,11 @@ try {
             $bankName        = trim($_POST['bank_name'] ?? '');
             $accountNo       = trim($_POST['account_number'] ?? '');
             $payee           = trim($_POST['payee'] ?? '');
-            $amount          = floatval($_POST['amount'] ?? 0);
+            $amtCheck        = validate_money_amount($_POST['amount'] ?? '', 'Check Amount', true, false, false, 999999999999.99);
+            if (!$amtCheck['valid']) {
+                respond(false, 'Validation Error: ' . $amtCheck['error'], [], $redirectUrl, 422);
+            }
+            $amount          = $amtCheck['value'];
             $issueDate       = trim($_POST['issue_date'] ?? '');
             $checkDate       = trim($_POST['check_date'] ?? '');
             $category        = trim($_POST['category'] ?? 'Materials');
@@ -370,7 +378,11 @@ try {
             $requestedBy     = trim($_POST['requested_by'] ?? '');
             $deptProject     = trim($_POST['department_or_project'] ?? 'Site Operations');
             $projectDistrict = trim($_POST['project_district'] ?? '');
-            $amount          = floatval($_POST['amount'] ?? 0);
+            $amtCheck        = validate_money_amount($_POST['amount'] ?? '', 'Cash Request Amount', true, false, false, 999999999999.99);
+            if (!$amtCheck['valid']) {
+                respond(false, 'Validation Error: ' . $amtCheck['error'], [], $redirectUrl, 422);
+            }
+            $amount          = $amtCheck['value'];
             $purpose         = trim($_POST['purpose'] ?? '');
             $requestDate     = trim($_POST['request_date'] ?? date('Y-m-d'));
 
@@ -468,7 +480,11 @@ try {
             $requestedBy     = trim($_POST['requested_by'] ?? '');
             $deptProject     = trim($_POST['department_or_project'] ?? 'Site Operations');
             $projectDistrict = trim($_POST['project_district'] ?? '');
-            $amount          = floatval($_POST['amount'] ?? 0);
+            $amtCheck        = validate_money_amount($_POST['amount'] ?? '', 'Cash Amount', true, false, false, 999999999999.99);
+            if (!$amtCheck['valid']) {
+                respond(false, 'Validation Error: ' . $amtCheck['error'], [], $redirectUrl, 422);
+            }
+            $amount          = $amtCheck['value'];
             $purpose         = trim($_POST['purpose'] ?? '');
             $requestDate     = trim($_POST['request_date'] ?? date('Y-m-d'));
             $status          = trim($_POST['status'] ?? 'approved');
@@ -508,14 +524,25 @@ try {
             $clientName      = trim($_POST['client_name'] ?? '');
             $projectName     = trim($_POST['project_name'] ?? 'General Operations');
             $projectDistrict = trim($_POST['project_district'] ?? '');
-            $contractAmount  = floatval($_POST['contract_amount'] ?? 0);
-            $netAmount       = floatval($_POST['net_amount'] ?? 0);
-            $amount          = floatval($_POST['amount'] ?? 0); // Amount Collected
+            $cAmtCheck       = validate_money_amount($_POST['contract_amount'] ?? '', 'Contract Amount', false, true, false, 999999999999.99);
+            $nAmtCheck       = validate_money_amount($_POST['net_amount'] ?? '', 'Net Amount', false, true, false, 999999999999.99);
+            $amtCheck        = validate_money_amount($_POST['amount'] ?? '', 'Amount Collected', true, false, false, 999999999999.99);
+            $dedCheck        = validate_money_amount($_POST['deduction'] ?? '', 'Deduction', false, true, false, 999999999999.99);
+            $netColCheck     = validate_money_amount($_POST['net_collections'] ?? '', 'Net Collections', false, true, false, 999999999999.99);
+            $bopCheck        = validate_money_amount($_POST['billing_on_process'] ?? '', 'Billing on Process', false, true, false, 999999999999.99);
+            foreach ([$amtCheck, $cAmtCheck, $nAmtCheck, $dedCheck, $netColCheck, $bopCheck] as $chkRes) {
+                if (!$chkRes['valid']) {
+                    respond(false, 'Validation Error: ' . $chkRes['error'], [], $redirectUrl, 422);
+                }
+            }
+            $contractAmount  = $cAmtCheck['value'];
+            $netAmount       = $nAmtCheck['value'];
+            $amount          = $amtCheck['value']; // Amount Collected
             $expectedDate    = !empty($_POST['expected_collection_date']) ? trim($_POST['expected_collection_date']) : null;
-            $deduction       = floatval($_POST['deduction'] ?? 0);
-            $netCollections  = (isset($_POST['net_collections']) && $_POST['net_collections'] !== '') ? floatval($_POST['net_collections']) : ($amount > 0 ? max(0, $amount - $deduction) : 0);
+            $deduction       = $dedCheck['value'];
+            $netCollections  = !$netColCheck['is_blank'] ? $netColCheck['value'] : ($amount > 0 ? max(0, $amount - $deduction) : 0);
             $status          = trim($_POST['status'] ?? 'collected'); // 'collected' or 'in process'
-            $billingOnProcess = (isset($_POST['billing_on_process']) && $_POST['billing_on_process'] !== '') ? floatval($_POST['billing_on_process']) : ($status === 'in process' ? $amount : 0);
+            $billingOnProcess = !$bopCheck['is_blank'] ? $bopCheck['value'] : ($status === 'in process' ? $amount : 0);
             $paymentMethod   = trim($_POST['payment_method'] ?? 'Bank Deposit');
             $collectionDate  = trim($_POST['collection_date'] ?? date('Y-m-d'));
             $referenceNo     = trim($_POST['reference_no'] ?? '');
@@ -583,14 +610,25 @@ try {
             $clientName      = trim($_POST['client_name'] ?? '');
             $projectName     = trim($_POST['project_name'] ?? 'General Operations');
             $projectDistrict = trim($_POST['project_district'] ?? '');
-            $contractAmount  = floatval($_POST['contract_amount'] ?? 0);
-            $netAmount       = floatval($_POST['net_amount'] ?? 0);
-            $amount          = floatval($_POST['amount'] ?? 0); // Amount Collected
+            $cAmtCheck       = validate_money_amount($_POST['contract_amount'] ?? '', 'Contract Amount', false, true, false, 999999999999.99);
+            $nAmtCheck       = validate_money_amount($_POST['net_amount'] ?? '', 'Net Amount', false, true, false, 999999999999.99);
+            $amtCheck        = validate_money_amount($_POST['amount'] ?? '', 'Amount Collected', true, false, false, 999999999999.99);
+            $dedCheck        = validate_money_amount($_POST['deduction'] ?? '', 'Deduction', false, true, false, 999999999999.99);
+            $netColCheck     = validate_money_amount($_POST['net_collections'] ?? '', 'Net Collections', false, true, false, 999999999999.99);
+            $bopCheck        = validate_money_amount($_POST['billing_on_process'] ?? '', 'Billing on Process', false, true, false, 999999999999.99);
+            foreach ([$amtCheck, $cAmtCheck, $nAmtCheck, $dedCheck, $netColCheck, $bopCheck] as $chkRes) {
+                if (!$chkRes['valid']) {
+                    respond(false, 'Validation Error: ' . $chkRes['error'], [], $redirectUrl, 422);
+                }
+            }
+            $contractAmount  = $cAmtCheck['value'];
+            $netAmount       = $nAmtCheck['value'];
+            $amount          = $amtCheck['value']; // Amount Collected
             $expectedDate    = !empty($_POST['expected_collection_date']) ? trim($_POST['expected_collection_date']) : null;
-            $deduction       = floatval($_POST['deduction'] ?? 0);
-            $netCollections  = (isset($_POST['net_collections']) && $_POST['net_collections'] !== '') ? floatval($_POST['net_collections']) : ($amount > 0 ? max(0, $amount - $deduction) : 0);
+            $deduction       = $dedCheck['value'];
+            $netCollections  = !$netColCheck['is_blank'] ? $netColCheck['value'] : ($amount > 0 ? max(0, $amount - $deduction) : 0);
             $status          = trim($_POST['status'] ?? 'collected'); // 'collected' or 'in process'
-            $billingOnProcess = (isset($_POST['billing_on_process']) && $_POST['billing_on_process'] !== '') ? floatval($_POST['billing_on_process']) : ($status === 'in process' ? $amount : 0);
+            $billingOnProcess = !$bopCheck['is_blank'] ? $bopCheck['value'] : ($status === 'in process' ? $amount : 0);
             $paymentMethod   = trim($_POST['payment_method'] ?? 'Bank Deposit');
             $collectionDate  = trim($_POST['collection_date'] ?? date('Y-m-d'));
             $referenceNo     = trim($_POST['reference_no'] ?? '');
@@ -782,9 +820,9 @@ try {
                 } elseif ($field === 'issue_date') {
                     if ($value === '') respond(false, 'Issue Date is required.', [], $redirectUrl);
                 } elseif ($field === 'amount') {
-                    $num = floatval(str_replace([',', '₱', '$', ' '], '', $value));
-                    if ($num <= 0) respond(false, 'Amount must be greater than zero.', [], $redirectUrl);
-                    $value = $num;
+                    $amtCheck = validate_money_amount($value, 'Check Amount', true, false, false, 999999999999.99);
+                    if (!$amtCheck['valid']) respond(false, $amtCheck['error'], [], $redirectUrl, 422);
+                    $value = $amtCheck['value'];
                 } elseif ($field === 'priority_status') {
                     $validPriorities = array_keys(get_priority_statuses());
                     if (!in_array($value, $validPriorities, true) && !in_array($value, ['Standard', 'Prioritized', 'Hold'], true)) {
@@ -836,9 +874,9 @@ try {
                         respond(false, ucwords(str_replace('_', ' ', $field)) . ' cannot be empty.', [], $redirectUrl);
                     }
                 } elseif ($field === 'amount') {
-                    $num = floatval(str_replace([',', '₱', '$', ' '], '', $value));
-                    if ($num <= 0) respond(false, 'Amount must be greater than zero.', [], $redirectUrl);
-                    $value = $num;
+                    $amtCheck = validate_money_amount($value, 'Cash Amount', true, false, false, 999999999999.99);
+                    if (!$amtCheck['valid']) respond(false, $amtCheck['error'], [], $redirectUrl, 422);
+                    $value = $amtCheck['value'];
                 } elseif ($field === 'status') {
                     if (!in_array($value, ['pending', 'approved', 'disbursed', 'rejected'], true)) {
                         respond(false, 'Invalid cash request status.', [], $redirectUrl);
@@ -870,14 +908,13 @@ try {
 
                 $numericFields = ['contract_amount', 'net_amount', 'amount', 'deduction', 'net_collections', 'billing_on_process'];
                 if (in_array($field, $numericFields, true)) {
-                    $num = floatval(str_replace([',', '₱', '$', ' '], '', $value));
-                    if ($field === 'amount' && $num <= 0) {
-                        respond(false, 'Amount Collected must be greater than zero.', [], $redirectUrl);
+                    $fieldLabel = ucwords(str_replace('_', ' ', $field));
+                    $allowZero = ($field !== 'amount');
+                    $amtCheck = validate_money_amount($value, $fieldLabel, true, $allowZero, false, 999999999999.99);
+                    if (!$amtCheck['valid']) {
+                        respond(false, $amtCheck['error'], [], $redirectUrl, 422);
                     }
-                    if ($num < 0) {
-                        respond(false, 'Amount cannot be negative.', [], $redirectUrl);
-                    }
-                    $value = $num;
+                    $value = $amtCheck['value'];
                 } elseif ($field === 'receipt_no') {
                     if ($value === '') respond(false, 'Receipt / OR # cannot be empty.', [], $redirectUrl);
                     $dup = $db->prepare('SELECT COUNT(*) FROM collections WHERE receipt_no = ? AND id != ?');
@@ -951,7 +988,11 @@ try {
 
             $authResult = authenticate_user($username, $password);
             if (!$authResult['success']) {
-                respond(false, $authResult['message'], [], '../login.php');
+                if (!empty($authResult['rate_limited']) && !empty($authResult['retry_after'])) {
+                    header('Retry-After: ' . (int)$authResult['retry_after']);
+                }
+                $statusCode = !empty($authResult['rate_limited']) ? 429 : 200;
+                respond(false, $authResult['message'], ['rate_limited' => !empty($authResult['rate_limited']), 'retry_after' => (int)($authResult['retry_after'] ?? 0)], '../login.php', $statusCode);
             }
 
             $currentUser = $authResult['user'];

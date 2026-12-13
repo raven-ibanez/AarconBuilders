@@ -203,7 +203,7 @@ require_once __DIR__ . '/includes/header.php';
                                             </button>
                                             
                                             <?php if (!$isSelf): ?>
-                                                <form action="api/actions.php" method="POST" style="margin:0;" onsubmit="return confirm('Delete user <?= e($u['username']) ?>? This cannot be undone.');">
+                                                <form action="api/actions.php" method="POST" style="margin:0;" data-confirm="Delete user <?= e($u['username']) ?>? This cannot be undone.">
                                                     <input type="hidden" name="action" value="delete_user">
                                                     <input type="hidden" name="user_id" value="<?= $u['id'] ?>">
                                                     <button type="submit" class="btn btn-danger btn-sm" title="Delete User">Delete</button>
@@ -334,7 +334,7 @@ require_once __DIR__ . '/includes/header.php';
                                                     >
                                                         Edit
                                                     </button>
-                                                    <form action="api/actions.php" method="POST" style="margin:0;" onsubmit="return confirm('Remove bank <?= e($b['bank_name']) ?> (<?= e($b['branch']) ?>)?');">
+                                                    <form action="api/actions.php" method="POST" style="margin:0;" data-confirm="Remove bank <?= e($b['bank_name']) ?> (<?= e($b['branch']) ?>)?">
                                                         <input type="hidden" name="action" value="delete_bank">
                                                         <input type="hidden" name="bank_id" value="<?= $b['id'] ?>">
                                                         <button type="submit" class="btn btn-danger btn-sm" title="Delete Bank">Delete</button>
@@ -448,7 +448,7 @@ require_once __DIR__ . '/includes/header.php';
                                                     >
                                                         Edit
                                                     </button>
-                                                    <form action="api/actions.php" method="POST" style="margin:0;" onsubmit="return confirm('Remove option <?= e($dd['item_label']) ?>?');">
+                                                    <form action="api/actions.php" method="POST" style="margin:0;" data-confirm="Remove option <?= e($dd['item_label']) ?>?">
                                                         <input type="hidden" name="action" value="delete_dropdown_item">
                                                         <input type="hidden" name="item_id" value="<?= $dd['id'] ?>">
                                                         <button type="submit" class="btn btn-danger btn-sm" title="Delete Option">Delete</button>
@@ -568,7 +568,7 @@ require_once __DIR__ . '/includes/header.php';
                                                     >
                                                         Edit
                                                     </button>
-                                                    <form action="api/actions.php" method="POST" style="margin:0;" onsubmit="return confirm('Remove custom field <?= e($cf['field_label']) ?>?');">
+                                                    <form action="api/actions.php" method="POST" style="margin:0;" data-confirm="Remove custom field <?= e($cf['field_label']) ?>?">
                                                         <input type="hidden" name="action" value="delete_custom_field">
                                                         <input type="hidden" name="field_id" value="<?= $cf['id'] ?>">
                                                         <button type="submit" class="btn btn-danger btn-sm" title="Delete Custom Field">Delete</button>

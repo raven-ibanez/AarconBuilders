@@ -264,7 +264,7 @@ $hasActiveFilter = ($searchQuery !== '' || $startDate !== '' || $endDate !== '' 
                                         + Record Payment
                                     </button>
                                     <form action="api/actions.php" method="POST" style="display: inline; margin: 0;"
-                                        onsubmit="return confirm('Delete project <?= e(addslashes($pid . ' - ' . $row['project_name'])) ?>? Projects with existing payments cannot be deleted.');">
+                                        data-confirm="Delete project <?= e($pid . ' - ' . $row['project_name']) ?>? Projects with existing payments cannot be deleted.">
                                         <input type="hidden" name="action" value="delete_project">
                                         <input type="hidden" name="project_id" value="<?= e($pid) ?>">
                                         <button type="submit" class="btn btn-outline btn-xs"
