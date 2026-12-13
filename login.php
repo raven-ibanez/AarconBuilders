@@ -421,15 +421,6 @@ $appTagline = function_exists('get_system_setting') ? get_system_setting('compan
                         <path d="M5 12h14M12 5l7 7-7 7"/>
                     </svg>
                 </button>
-
-                <!-- Demo Quick Fill Buttons -->
-                <div style="margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--bw-border); font-size: 0.78rem;">
-                    <div style="font-weight: 600; color: var(--bw-text-muted); margin-bottom: 0.5rem; text-align: center;">System Role Logins:</div>
-                    <div style="display: flex; gap: 0.35rem; justify-content: center; flex-wrap: wrap;">
-                        <button type="button" class="btn btn-outline btn-sm" onclick="quickFill('admin', 'admin123')" style="font-size: 0.75rem; padding: 3px 8px;">Admin</button>
-                        <button type="button" class="btn btn-outline btn-sm" onclick="quickFill('accountant', 'accountant123')" style="font-size: 0.75rem; padding: 3px 8px;">Finance Officer</button>
-                    </div>
-                </div>
             </form>
         </div>
 
@@ -571,13 +562,6 @@ $appTagline = function_exists('get_system_setting') ? get_system_setting('compan
                     pwdEyeSvg.innerHTML = '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle>';
                 }
             });
-        }
-
-        // Quick Fill Helper for Demo / Testing
-        function quickFill(u, p) {
-            usernameInput.value = u;
-            passwordInput.value = p;
-            validateUsername(true);
         }
     </script>
 </body>
